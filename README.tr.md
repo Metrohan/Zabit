@@ -1,0 +1,60 @@
+# Zabıt (`zabit`) — Türkçe
+
+[English README](README.md)
+
+**Windows ve Linux** uyumlu, yerel öncelikli toplantı ses kaydı, donanıma göre seçilebilir Whisper transkripsiyonu, çoklu LLM özetleme (`Claude CLI` / `Codex CLI` / `Ollama` / `OpenAI-uyumlu API`) ve **Obsidian / Markdown** ikinci beyin entegrasyonu.
+
+## Öne Çıkan Özellikler
+
+- **Çift Motorlu & Çift Kanallı Ses Kaydı:**
+  - **Native (varsayılan):** Linux PipeWire (`ffmpeg`) ve Windows WASAPI loopback (`pyaudiowpatch`) — mikrofonu **Sol**, sistem sesini **Sağ** kanala kaydeder; CPU'da ağır diarization olmadan *"Ben vs Karşı Taraf"* ayrımı sağlar.
+  - **OBS Studio (opsiyonel):** Yerleşik `obs-websocket` v5 (OBS 28+) desteği.
+- **Donanıma Göre Whisper Profilleri (`faster-whisper` + API):**
+  - NVIDIA GPU/VRAM'i otomatik algılar (`auto`): GPU'suz laptopta (`i5-12500` vb.) `cpu-fast` (`small`, `int8`), RTX 3060 Ti (8 GB) gibi GPU'larda `gpu-fast` (`large-v3-turbo`, `cuda`, `float16`) seçer.
+  - Silero VAD (`vad_filter=True`) sessizlikleri atlayıp halüsinasyonu önler.
+  - İsteğe bağlı OpenAI-uyumlu API (Groq, OpenAI veya self-hosted GPU sunucusu).
+- **Limit Korumalı Çoklu Özetleyici (Fallback):**
+  - `claude` limiti dolarsa sırayla `codex`, yerel `ollama` veya `openai-api` motorlarına geçer.
+  - Whisper çıktısı hemen `.transcript.txt` olarak önbelleklenir; tüm LLM'ler başarısız olsa bile ham transkript `Inbox` altına taslak olarak kaydedilir.
+- **Yerel Web Kontrol Paneli (`127.0.0.1:8765`) + Sistem Tepsisi:**
+  - Google Calendar (`calendar.readonly`) OAuth girişi, Whisper profil kartları, Native/OBS seçimi ve canlı kayıt kontrolü.
+
+## Hızlı Kurulum
+
+### Linux (CPU)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[cpu,tray,calendar]"
+zabit ui
+```
+
+### Windows (NVIDIA GPU — ör. RTX 3060 Ti)
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[cuda,windows,tray,calendar]"
+zabit ui
+```
+
+> OBS Studio kullanacaksan `obs` ekstrasını ekle: `pip install -e ".[obs]"`.
+
+## Temel Komutlar
+
+```bash
+zabit doctor            # Donanım, GPU/VRAM, ses kaynakları ve araç kontrolü
+zabit profiles          # Hazır Whisper profilleri
+zabit ui                # Yerel web kontrol panelini aç (127.0.0.1:8765)
+zabit daemon            # Takvim izleyici + sistem tepsisi + web paneli
+zabit record --process  # Manuel kaydet ve bitince işle
+zabit process kayit.mp4 --title "Haftalık" --dry-run
+```
+
+## Açılışta Otomatik Başlatma
+
+- **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
+- **Windows (Başlangıç klasörü):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
+
+## Lisans
+
+MIT — ayrıntılar için [LICENSE](LICENSE).

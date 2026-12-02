@@ -1,0 +1,154 @@
+"""Tests for the local 127.0.0.1 Web UI server, CSRF/Origin checks, Google auth, and Whisper config."""
+
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from zabit.config import AppConfig, CalendarConfig, VaultConfig, load_config
+from zabit.controller import PipelineController
+from zabit.recorders.base import RecordingSession
+from zabit.web_ui import WebUIServer
+
+
+class _QuietNotifier:
+    def info(self, title: str, body: str) -> None:
+        return
+
+    def prompt_start_recording(self, meeting_title: str, time_label: str) -> bool:
+        return False
+
+
+class _StubRecorder:
+    def __init__(self, out: Path):
+        self._out = out
+        self.is_recording = False
+
+    def start(self, output_path: Path | None = None) -> RecordingSession:
+        self.is_recording = True
+        return RecordingSession(
+            output_path=self._out,
+            backend="stub",
+            started_at=datetime.now(),
+            channels=2,
+        )
+
+    def stop(self) -> Path:
+        self.is_recording = False
+        self._out.write_bytes(b"RIFF0000WAVE")
+        return self._out
+
+
+def test_web_ui_rejects_non_loopback_host(tmp_path: Path):
+    cfg = AppConfig(vault=VaultConfig(path=tmp_path, auto_sync=False))
+    ctrl = PipelineController(cfg, notifier=_QuietNotifier())
+    with pytest.raises(ValueError, match="127.0.0.1"):
+        WebUIServer(ctrl, host="0.0.0.0")
+
+
+def test_web_ui_status_csrf_config_and_google_flow(tmp_path: Path):
+    creds_path = tmp_path / "credentials.json"
+    token_path = tmp_path / "token.json"
+    cfg_path = tmp_path / "config.toml"
+
+    cfg = AppConfig(
+        vault=VaultConfig(path=tmp_path, auto_sync=False),
+        calendar=CalendarConfig(credentials_file=creds_path, token_file=token_path),
+    )
+    ctrl = PipelineController(
+        cfg,
+        notifier=_QuietNotifier(),
+        recorder_factory=lambda _c: _StubRecorder(tmp_path / "rec.wav"),
+    )
+
+    def fake_auth(c_path: Path, t_path: Path) -> None:
+        assert c_path.exists()
+        t_path.write_text('{"token":"fake"}', encoding="utf-8")
+
+    server = WebUIServer(ctrl, config_path=cfg_path, port=0, auth_fn=fake_auth)
+    base_url = server.start().rstrip("/")
+
+    try:
+        with httpx.Client(base_url=base_url, timeout=5.0) as client:
+            # 1. Dashboard HTML embeds CSRF token
+            r_html = client.get("/")
+            assert r_html.status_code == 200
+            assert server.csrf_token in r_html.text
+
+            # 2. Status JSON exposes hardware, profiles, google state
+            r_status = client.get("/api/status")
+            assert r_status.status_code == 200
+            st = r_status.json()
+            assert st["state"] == "idle"
+            assert st["google"]["has_credentials"] is False
+            assert st["google"]["is_authenticated"] is False
+            assert any(p["name"] == "gpu-fast" for p in st["profiles"])
+
+            # 3. POST without CSRF token or with evil Origin must fail with 403
+            r_no_csrf = client.post("/api/config", json={"whisper": {"profile": "gpu-fast"}})
+            assert r_no_csrf.status_code == 403
+
+            r_bad_origin = client.post(
+                "/api/config",
+                headers={"X-CSRF-Token": server.csrf_token, "Origin": "https://evil.example"},
+                json={"whisper": {"profile": "gpu-fast"}},
+            )
+            assert r_bad_origin.status_code == 403
+
+            headers = {"X-CSRF-Token": server.csrf_token}
+
+            # 4. Valid config update persists Whisper profile & OBS recorder to config.toml
+            r_cfg = client.post(
+                "/api/config",
+                headers=headers,
+                json={
+                    "whisper": {"backend": "local", "profile": "gpu-fast", "vad_filter": True},
+                    "recorder": {"backend": "obs", "obs_host": "127.0.0.1", "obs_port": 4455},
+                },
+            )
+            assert r_cfg.status_code == 200
+            assert r_cfg.json()["config"]["whisper"]["profile"] == "gpu-fast"
+            reloaded = load_config(cfg_path)
+            assert reloaded.whisper.profile == "gpu-fast"
+            assert reloaded.recorder.backend == "obs"
+
+            # 5. Google credentials upload validates JSON structure
+            r_bad_cred = client.post(
+                "/api/google/credentials",
+                headers=headers,
+                json={"content": '{"not_oauth": true}'},
+            )
+            assert r_bad_cred.status_code == 400
+
+            r_good_cred = client.post(
+                "/api/google/credentials",
+                headers=headers,
+                json={"content": json.dumps({"installed": {"client_id": "abc"}})},
+            )
+            assert r_good_cred.status_code == 200
+            assert creds_path.exists()
+
+            # 6. Google login runs fake_auth in background and creates token.json
+            r_login = client.post("/api/google/login", headers=headers, json={})
+            assert r_login.status_code == 200
+            for _ in range(30):
+                if token_path.exists():
+                    break
+                time.sleep(0.05)
+            assert token_path.exists()
+            assert client.get("/api/status").json()["google"]["is_authenticated"] is True
+
+            # 7. Google logout removes token.json
+            r_logout = client.post("/api/google/logout", headers=headers, json={})
+            assert r_logout.status_code == 200
+            assert not token_path.exists()
+
+            # 8. Manual recording start via API
+            r_rec = client.post("/api/recording/start", headers=headers, json={"title": "UI Test"})
+            assert r_rec.status_code == 200
+            assert client.get("/api/status").json()["state"] == "recording"
+    finally:
+        server.stop()

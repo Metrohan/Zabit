@@ -1,0 +1,68 @@
+# zabit example configuration
+# Default config location:
+#   Linux:   ~/.config/zabit/config.toml
+#   Windows: %APPDATA%\zabit\config.toml
+
+[general]
+self_name = "Me"
+language = "en"              # "en" | "tr" | "auto"
+
+[vault]
+# Path to your Obsidian or Markdown notes vault
+path = "~/Documents/Notes"
+projects_dir = "Projects"
+inbox_dir = "Inbox"
+approval_queue = "Pending-Tasks.md"
+auto_sync = true             # Runs `beyin.py sync` automatically if present in vault root
+
+[recorder]
+# "native" (Linux PipeWire+ffmpeg / Windows WASAPI loopback) or "obs" (OBS Studio obs-websocket v5)
+backend = "native"
+obs_host = "127.0.0.1"
+obs_port = 4455
+obs_password = ""
+
+[whisper]
+# "local" (faster-whisper) or "api" (OpenAI-compatible /audio/transcriptions)
+backend = "local"
+
+# Profiles: "auto", "cpu-fast", "cpu-balanced", "gpu-fast", "gpu-max", "custom"
+# "auto": picks gpu-fast (cuda/float16/large-v3-turbo) on NVIDIA GPUs,
+#         otherwise cpu-fast (cpu/int8/small).
+profile = "auto"
+
+# Only needed for profile = "custom" or single-field overrides:
+# model = "small"            # tiny | base | small | medium | large-v3-turbo | large-v3
+# device = "auto"            # auto | cpu | cuda
+# compute_type = "auto"      # auto | int8 | float16 | int8_float16
+vad_filter = true
+dual_channel = true
+
+# Only used when backend = "api":
+api_base_url = "https://api.groq.com/openai/v1"
+api_model = "whisper-large-v3-turbo"
+api_key_env = "GROQ_API_KEY"
+
+[calendar]
+enabled = true
+calendar_id = "primary"
+poll_interval_seconds = 60
+lead_minutes = 1
+only_with_link_or_attendees = true
+# credentials_file = "~/.config/zabit/credentials.json"
+# token_file = "~/.config/zabit/token.json"
+
+[claude]
+# Primary summarizer: "claude" | "codex" | "ollama" | "openai-api"
+provider = "claude"
+# Automatic fallback order if the primary hits rate limits or fails:
+fallback_providers = ["codex", "ollama"]
+command = "claude"
+codex_command = "codex"
+ollama_base_url = "http://127.0.0.1:11434"
+ollama_model = "qwen2.5:7b"
+api_base_url = "https://api.openai.com/v1"
+api_model = "gpt-4o-mini"
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 300
+save_draft_on_failure = true

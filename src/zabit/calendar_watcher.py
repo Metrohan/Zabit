@@ -1,0 +1,217 @@
+"""Read-only Google Calendar watcher for upcoming meeting detection."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from zabit.config import CalendarConfig
+
+CALENDAR_SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"]
+
+_MEETING_URL_RE = re.compile(
+    r"https?://(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com|[\w.-]*webex\.com)/\S+",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarEvent:
+    """Normalized calendar event for meeting recording and Claude context."""
+
+    event_id: str
+    title: str
+    start: datetime
+    end: datetime
+    attendees: list[str] = field(default_factory=list)
+    description: str = ""
+    meeting_url: str | None = None
+    self_declined: bool = False
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def parse_calendar_event(raw: dict[str, Any]) -> CalendarEvent | None:
+    """Convert a Google Calendar API event dict to CalendarEvent, or None if not timed/active."""
+    if raw.get("status") == "cancelled":
+        return None
+
+    start_raw = (raw.get("start") or {}).get("dateTime")
+    end_raw = (raw.get("end") or {}).get("dateTime")
+    if not start_raw or not end_raw:
+        # All-day event (only has "date"), skip
+        return None
+
+    event_id = str(raw.get("id") or "").strip()
+    if not event_id:
+        return None
+
+    title = str(raw.get("summary") or "Adsız Toplantı").strip()
+    description = str(raw.get("description") or "").strip()
+
+    attendees: list[str] = []
+    self_declined = False
+    for att in raw.get("attendees") or []:
+        if not isinstance(att, dict):
+            continue
+        if att.get("self") and att.get("responseStatus") == "declined":
+            self_declined = True
+        label = str(att.get("displayName") or att.get("email") or "").strip()
+        if label:
+            attendees.append(label)
+
+    meeting_url = raw.get("hangoutLink")
+    if not meeting_url:
+        conf = raw.get("conferenceData") or {}
+        for ep in conf.get("entryPoints") or []:
+            if isinstance(ep, dict) and ep.get("entryPointType") == "video" and ep.get("uri"):
+                meeting_url = str(ep["uri"])
+                break
+    if not meeting_url:
+        haystack = f"{raw.get('location') or ''} {description}"
+        match = _MEETING_URL_RE.search(haystack)
+        if match:
+            meeting_url = match.group(0)
+
+    return CalendarEvent(
+        event_id=event_id,
+        title=title,
+        start=_parse_iso_datetime(start_raw),
+        end=_parse_iso_datetime(end_raw),
+        attendees=attendees,
+        description=description,
+        meeting_url=str(meeting_url) if meeting_url else None,
+        self_declined=self_declined,
+    )
+
+
+def is_recordable_meeting(event: CalendarEvent, *, only_with_link_or_attendees: bool = True) -> bool:
+    """Return True if the event looks like a real meeting worth prompting for."""
+    if event.self_declined:
+        return False
+    if not only_with_link_or_attendees:
+        return True
+    return bool(event.meeting_url) or len(event.attendees) >= 2
+
+
+def find_due_events(
+    events: list[CalendarEvent],
+    *,
+    now: datetime,
+    notified_ids: set[str],
+    lead_minutes: int = 1,
+    only_with_link_or_attendees: bool = True,
+) -> list[CalendarEvent]:
+    """Select unnotified meetings starting within `lead_minutes` or currently in progress."""
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    horizon = now + timedelta(minutes=lead_minutes)
+    due: list[CalendarEvent] = []
+    for ev in events:
+        if ev.event_id in notified_ids:
+            continue
+        if not is_recordable_meeting(ev, only_with_link_or_attendees=only_with_link_or_attendees):
+            continue
+        if ev.start <= horizon and ev.end > now:
+            due.append(ev)
+    due.sort(key=lambda e: e.start)
+    return due
+
+
+def authenticate_google_calendar(credentials_path: Path, token_path: Path) -> Any:
+    """Run or refresh Desktop OAuth2 read-only credentials for Google Calendar."""
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+    except ImportError as exc:
+        raise RuntimeError(
+            'Google Calendar bağımlılıkları kurulu değil: pip install -e ".[calendar]"'
+        ) from exc
+
+    creds = None
+    if token_path.exists():
+        creds = Credentials.from_authorized_user_file(str(token_path), CALENDAR_SCOPES)
+
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+        else:
+            if not credentials_path.exists():
+                raise FileNotFoundError(
+                    f"Google OAuth credentials.json bulunamadı: {credentials_path}\n"
+                    "Google Cloud Console -> Desktop App OAuth client indirip bu yola koy."
+                )
+            flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), CALENDAR_SCOPES)
+            creds = flow.run_local_server(port=0)
+
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text(creds.to_json(), encoding="utf-8")
+        try:
+            os.chmod(token_path, 0o600)
+        except OSError:
+            pass
+
+    return creds
+
+
+class GoogleCalendarWatcher:
+    """Polls Google Calendar for upcoming meetings (read-only)."""
+
+    def __init__(self, cfg: CalendarConfig, *, service: Any | None = None) -> None:
+        self.cfg = cfg
+        self._service = service
+
+    def _get_service(self) -> Any:
+        if self._service is not None:
+            return self._service
+        try:
+            from googleapiclient.discovery import build
+        except ImportError as exc:
+            raise RuntimeError(
+                'Google Calendar bağımlılıkları kurulu değil: pip install -e ".[calendar]"'
+            ) from exc
+
+        creds = authenticate_google_calendar(self.cfg.credentials_file, self.cfg.token_file)
+        self._service = build("calendar", "v3", credentials=creds, cache_discovery=False)
+        return self._service
+
+    def fetch_upcoming(self, *, now: datetime | None = None, window_minutes: int = 15) -> list[CalendarEvent]:
+        """Fetch active timed events overlapping [now - 5m, now + window_minutes]."""
+        ref = now or datetime.now(timezone.utc)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=timezone.utc)
+
+        time_min = (ref - timedelta(minutes=5)).isoformat()
+        time_max = (ref + timedelta(minutes=window_minutes)).isoformat()
+
+        service = self._get_service()
+        resp = (
+            service.events()
+            .list(
+                calendarId=self.cfg.calendar_id,
+                timeMin=time_min,
+                timeMax=time_max,
+                singleEvents=True,
+                orderBy="startTime",
+                maxResults=20,
+            )
+            .execute()
+        )
+        events: list[CalendarEvent] = []
+        for item in resp.get("items") or []:
+            parsed = parse_calendar_event(item)
+            if parsed is not None:
+                events.append(parsed)
+        return events
