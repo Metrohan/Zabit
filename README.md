@@ -1,34 +1,54 @@
-# Zabıt (`zabit`)
+# Zabıt — Local-First AI Meeting Recorder, Whisper Transcriber & Obsidian Summarizer
+
+[![CI](https://github.com/Metrohan/Zabit/actions/workflows/ci.yml/badge.svg)](https://github.com/Metrohan/Zabit/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776ab.svg)](https://www.python.org/)
+[![Platform: Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg)](#quick-start)
+
+> **Privacy-first, open-source alternative to cloud meeting bots (Otter.ai, Fireflies, Read.ai, Granola).**
+> No bot joins your Google Meet, Zoom, or Microsoft Teams call. Audio stays on your machine, transcribes locally with **faster-whisper** (CPU or NVIDIA CUDA), summarizes into per-person action items via **Claude / Codex / Ollama / OpenAI API**, and writes structured Markdown directly into your **Obsidian** or second-brain vault.
 
 [Türkçe Dokümantasyon (README.tr.md)](README.tr.md)
 
-A **local-first, cross-platform (Windows & Linux)** meeting transcription and second-brain pipeline. It watches your Google Calendar, prompts you to record dual-channel audio (your microphone + system audio), transcribes locally with hardware-aware Whisper profiles (CPU or NVIDIA CUDA), summarizes and extracts per-person action items via **Claude CLI / Codex CLI / Ollama / OpenAI-compatible API**, and writes structured Markdown notes directly into your **Obsidian or Markdown vault**.
+---
 
-## Features
+## Why Zabıt?
 
-- **Cross-Platform Dual-Channel Audio Capture:**
-  - **Native (default):** Linux PipeWire/PulseAudio (`ffmpeg`) and Windows WASAPI loopback (`pyaudiowpatch`) — records your mic on the **Left** channel and remote participants on the **Right** channel for zero-cost speaker attribution (`Me` vs `Other`).
+| Feature | Zabıt (Open Source) | Cloud Meeting Bots (Otter, Fireflies, etc.) |
+| --- | --- | --- |
+| **Bot joins your call?** | **No** — records locally via PipeWire / WASAPI / OBS | Yes — visible bot participant in Meet/Zoom/Teams |
+| **Audio privacy** | **100% local** (offline `faster-whisper` CPU/GPU) | Uploaded to third-party servers |
+| **Works on CPU & GPU?** | **Yes** — auto-selects `cpu-fast` or `gpu-fast` (`cuda`) | Cloud only |
+| **Speaker separation** | **Dual-channel** (Left = Mic, Right = System audio) | Server-side diarization |
+| **LLM lock-in / rate limits** | **Multi-LLM fallback** (`Claude → Codex → Ollama → API → Draft`) | Single vendor |
+| **Notes ownership** | **Plain Markdown** in your Obsidian / Git vault | Proprietary web dashboard |
+| **Cost** | **Free & MIT licensed** | Monthly per-seat subscription |
+
+## Key Features
+
+- **Cross-Platform Dual-Channel Audio Capture (Linux & Windows):**
+  - **Native (default):** Linux PipeWire/PulseAudio (`ffmpeg`) and Windows WASAPI loopback (`pyaudiowpatch`) — records your microphone on the **Left** channel and remote participants on the **Right** channel for zero-overhead speaker attribution (`Me` vs `Other`).
   - **OBS Studio (optional):** Built-in `obs-websocket` v5 integration (OBS 28+), switchable from the Web UI or config.
-- **Hardware-Aware Whisper Profiles (`faster-whisper` + API):**
-  - Automatically detects NVIDIA GPU & VRAM (`nvidia-smi`) and picks the optimal profile — or pick manually:
+- **Hardware-Aware Whisper Profiles (`faster-whisper` + OpenAI-compatible API):**
+  - Automatically detects NVIDIA GPU & VRAM (`nvidia-smi`) and chooses the optimal profile — or pick manually:
     | Profile | Target Hardware | Model | Device / Compute | Approx. Memory |
     | --- | --- | --- | --- | --- |
-    | `cpu-fast` | CPU-only laptop (e.g. i5-12500) | `small` | `cpu` / `int8` | ~500 MB RAM |
+    | `cpu-fast` | CPU-only laptop (e.g. Intel i5-12500) | `small` | `cpu` / `int8` | ~500 MB RAM |
     | `cpu-balanced` | Fast CPU (no GPU) | `medium` | `cpu` / `int8` | ~1.5 GB RAM |
     | `gpu-fast` | NVIDIA GPU (e.g. RTX 3060 Ti 8 GB) | `large-v3-turbo` | `cuda` / `float16` | ~3 GB VRAM |
     | `gpu-max` | 8+ GB VRAM NVIDIA GPU | `large-v3` | `cuda` / `float16` | ~4.5 GB VRAM |
     | `custom` | Any | `tiny`..`large-v3` | `cpu` / `cuda` | Configurable |
-  - Built-in Silero VAD (`vad_filter=True`) skips silence and prevents Whisper hallucinations.
-  - Optional **OpenAI-compatible API** backend (Groq, OpenAI, or self-hosted GPU Whisper server).
+  - Built-in **Silero VAD** (`vad_filter=True`) skips silence and eliminates Whisper hallucinations.
+  - Optional **OpenAI-compatible Whisper API** backend (Groq, OpenAI, or self-hosted GPU Whisper server).
 - **Rate-Limit Proof Multi-LLM Summarization:**
   - Primary + automatic fallback chain: **Claude CLI** (`claude -p`) → **Codex CLI** (`codex exec`) → **Ollama** (local/offline) → **OpenAI-compatible API**.
   - Caches raw `.transcript.txt` right next to the audio file so Whisper never has to re-run.
-  - If all LLMs fail, writes a clean draft note with the full transcript to your vault Inbox — zero data loss.
+  - If all LLMs fail, writes a clean draft note with the full transcript to your vault `Inbox/` — zero data loss.
 - **Local Web Control Panel + System Tray:**
-  - Zero-dependency offline Web UI on `http://127.0.0.1:8765` (CSRF + Origin protected) for Google OAuth sign-in, Whisper profile cards, recorder selection, and live start/stop controls.
-  - System tray icon (`pystray`) with live state colors (Gray=idle, Red=recording, Amber=processing).
-- **Obsidian / Markdown Vault Integration:**
-  - Auto-matches meetings to existing folders under `Projects/` (or falls back to `Inbox/`).
+  - Zero-dependency offline Web UI on `http://127.0.0.1:8765` (CSRF + Origin protected) for Google Calendar OAuth sign-in, Whisper profile cards, recorder selection, and live start/stop controls.
+  - Cross-platform system tray icon (`pystray`) with live state colors (Gray = idle, Red = recording, Amber = processing).
+- **Obsidian / Markdown Second-Brain Integration:**
+  - Auto-matches meetings to existing project folders under `Projects/` (or falls back to `Inbox/`).
   - Appends only *your* action items to a `Pending-Tasks.md` approval queue in clean Markdown checkbox format.
 
 ## Architecture
@@ -85,10 +105,10 @@ pip install -e ".[cuda,windows,tray,calendar]"
 zabit ui
 ```
 
-This opens `http://127.0.0.1:8765` in your browser where you can:
-1. Check your detected hardware & pick a Whisper profile (`auto`, `cpu-fast`, `gpu-fast`, etc.).
-2. Upload your Google Cloud Desktop OAuth `credentials.json` and click **Google ile Giriş Yap / Sign in with Google**.
-3. Set your Obsidian/Markdown vault path, recorder (`native` or `obs`), and summarizer fallback chain (`claude`, `codex`, `ollama`, `openai-api`).
+Opens `http://127.0.0.1:8765` in your browser where you can:
+1. Inspect detected CPU/GPU hardware and pick a Whisper profile (`auto`, `cpu-fast`, `gpu-fast`, etc.).
+2. Upload your Google Cloud Desktop OAuth `credentials.json` and sign in with Google Calendar (read-only).
+3. Set your Obsidian/Markdown vault path, recorder (`native` or `obs`), and LLM fallback chain (`claude`, `codex`, `ollama`, `openai-api`).
 
 ### 3. CLI Usage
 
@@ -106,6 +126,17 @@ zabit process meeting.mp4 --title "Weekly Sync" --dry-run
 
 - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
 - **Windows (Startup shortcut, windowless `pythonw.exe`):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
+
+## Frequently Asked Questions (FAQ)
+
+- **Does a bot join my Google Meet, Zoom, or Microsoft Teams call?**
+  No. Zabıt captures audio directly from your OS (PipeWire on Linux, WASAPI loopback on Windows, or OBS Studio), so it works with any call app without inviting a third-party bot.
+- **Can I transcribe meetings offline without a GPU?**
+  Yes. The `cpu-fast` profile runs `faster-whisper` (`small`, `int8`) with Silero VAD on standard CPUs (e.g. Intel i5) using ~500 MB RAM. On NVIDIA GPUs (e.g. RTX 3060 Ti), `gpu-fast` automatically uses `large-v3-turbo` on CUDA `float16`.
+- **What happens if Claude hits a rate limit during summarization?**
+  Zabıt caches the raw `.transcript.txt` immediately after Whisper finishes, automatically tries your fallback chain (`codex` → `ollama` → `openai-api`), and if every provider fails, writes a clean draft note with the full transcript to your `Inbox/` so you never lose a meeting.
+- **Does it work with Obsidian?**
+  Yes. Point `vault.path` to any Obsidian or plain Markdown folder. Notes include YAML frontmatter, collapsible `<details>` raw transcript, and wiki-linked tasks in `Pending-Tasks.md`.
 
 ## Security & Privacy
 
