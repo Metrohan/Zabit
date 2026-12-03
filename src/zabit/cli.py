@@ -203,6 +203,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
         summary,
         transcript_text,
         do_sync=False if args.no_sync else None,
+        language=cfg.general.language,
     )
     print(f"Toplantı notu : {report.note_path}")
     if report.queue_path:

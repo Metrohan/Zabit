@@ -2,10 +2,61 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import wave
 from pathlib import Path
 from typing import Any
 
 from zabit.models import Segment
+
+
+def load_audio_float32_16k(audio_path: Path) -> Any:
+    """Decode any audio/video file to 16 kHz mono float32 numpy array.
+
+    Bypasses PyAV (`av.open(metadata_errors=...)`), avoiding PyAV 19+ incompatibilities
+    in faster-whisper's built-in `decode_audio`.
+    """
+    import numpy as np
+
+    if audio_path.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(audio_path), "rb") as wf:
+                if wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 16000:
+                    raw = wf.readframes(wf.getnframes())
+                    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        except wave.Error:
+            pass
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        # Fall back to path string if ffmpeg is absent
+        return str(audio_path)
+
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(audio_path),
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg ses çözümleme hatası: {err}")
+    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 class LocalWhisperTranscriber:
@@ -44,9 +95,10 @@ class LocalWhisperTranscriber:
 
     def transcribe_file(self, audio_path: Path, language: str = "tr") -> list[Segment]:
         model = self._load_model()
+        audio_input = load_audio_float32_16k(audio_path)
         lang_arg = None if not language or language == "auto" else language
         raw_segments, _info = model.transcribe(
-            str(audio_path),
+            audio_input,
             language=lang_arg,
             vad_filter=self.vad_filter,
         )

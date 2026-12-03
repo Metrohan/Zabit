@@ -1,13 +1,13 @@
-"""Self-contained offline HTML/CSS/JS dashboard for zabit."""
+"""Self-contained offline bilingual (EN/TR) HTML/CSS/JS dashboard for Zabit."""
 
 from __future__ import annotations
 
 HTML_TEMPLATE = """<!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Zabıt — Kontrol Paneli</title>
+  <title>Zabıt — Control Panel</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -32,7 +32,7 @@ HTML_TEMPLATE = """<!doctype html>
       line-height: 1.5;
     }
     .wrap {
-      max-width: 1080px;
+      max-width: 1100px;
       margin: 0 auto;
       padding: 24px 20px 48px;
     }
@@ -50,7 +50,7 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .brand h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 21px;
       font-weight: 700;
       letter-spacing: -0.01em;
     }
@@ -64,6 +64,27 @@ HTML_TEMPLATE = """<!doctype html>
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+    }
+    .lang-toggle {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+    .lang-toggle button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .lang-toggle button.active {
+      background: var(--accent);
+      color: #082f49;
     }
     .badge {
       display: inline-flex;
@@ -101,7 +122,6 @@ HTML_TEMPLATE = """<!doctype html>
     @media (min-width: 860px) {
       .span-7 { grid-column: span 7; }
       .span-5 { grid-column: span 5; }
-      .span-6 { grid-column: span 6; }
     }
     .card h2 {
       margin: 0 0 4px;
@@ -251,6 +271,7 @@ HTML_TEMPLATE = """<!doctype html>
     }
     .btn:hover:not(:disabled) { border-color: var(--accent); }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
@@ -285,10 +306,7 @@ HTML_TEMPLATE = """<!doctype html>
       gap: 10px;
       align-items: center;
     }
-    .hint {
-      font-size: 12px;
-      color: var(--muted);
-    }
+    .hint { font-size: 12px; color: var(--muted); }
     .hidden { display: none !important; }
     .footer-bar {
       margin-top: 20px;
@@ -332,6 +350,37 @@ HTML_TEMPLATE = """<!doctype html>
       cursor: pointer;
     }
     .quick-presets button:hover { border-color: var(--accent); }
+    .rec-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rec-item {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 13px;
+    }
+    .rec-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .tag-ok {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -342,10 +391,14 @@ HTML_TEMPLATE = """<!doctype html>
         <p>Google Calendar · Whisper · Multi-LLM · Obsidian / Markdown Vault</p>
       </div>
       <div class="controls">
-        <span class="badge"><span id="stateDot" class="dot idle"></span><span id="stateLabel">Yükleniyor...</span></span>
-        <input type="text" id="manualTitle" placeholder="Toplantı başlığı (isteğe bağlı)" style="width: 210px;" />
-        <button id="btnStart" class="btn btn-primary" onclick="startRecording()">Kaydı Başlat</button>
-        <button id="btnStop" class="btn btn-danger hidden" onclick="stopRecording()">Durdur &amp; İşle</button>
+        <div class="lang-toggle" role="group" aria-label="UI Language">
+          <button id="langEn" type="button" onclick="setUiLang('en')">EN</button>
+          <button id="langTr" type="button" onclick="setUiLang('tr')">TR</button>
+        </div>
+        <span class="badge"><span id="stateDot" class="dot idle"></span><span id="stateLabel">Loading...</span></span>
+        <input type="text" id="manualTitle" placeholder="Meeting title (optional)" style="width: 205px;" />
+        <button id="btnStart" class="btn btn-primary" onclick="startRecording()">Start Recording</button>
+        <button id="btnStop" class="btn btn-danger hidden" onclick="stopRecording()">Stop &amp; Process</button>
       </div>
     </header>
 
@@ -353,40 +406,40 @@ HTML_TEMPLATE = """<!doctype html>
       <!-- WHISPER CARD -->
       <section class="card span-7">
         <h2>
-          <span>Whisper Transkripsiyon Seçenekleri</span>
+          <span data-i18n="whisperTitle">Whisper Transcription</span>
           <span id="resolvedBadge" class="badge" style="font-size: 11px;">—</span>
         </h2>
-        <p class="sub">Donanımına göre yerel CPU/GPU profili seç veya OpenAI-uyumlu API kullan.</p>
+        <p class="sub" data-i18n="whisperSub">Pick a local CPU/GPU profile tailored to your hardware, or use an OpenAI-compatible API.</p>
 
-        <div id="hwBanner" class="hw-banner">Donanım taranıyor...</div>
+        <div id="hwBanner" class="hw-banner">Scanning hardware...</div>
 
         <div class="tabs">
-          <button id="tabLocal" class="tab active" onclick="setWhisperBackend('local')">Yerel (faster-whisper)</button>
-          <button id="tabApi" class="tab" onclick="setWhisperBackend('api')">API (Groq / OpenAI / GPU Sunucu)</button>
+          <button id="tabLocal" class="tab active" onclick="setWhisperBackend('local')" data-i18n="tabLocal">Local (faster-whisper)</button>
+          <button id="tabApi" class="tab" onclick="setWhisperBackend('api')" data-i18n="tabApi">API (Groq / OpenAI / GPU Server)</button>
         </div>
 
         <div id="panelLocal">
           <div id="profilesGrid" class="profiles-grid"></div>
 
           <div id="customWhisperRow" class="row hidden">
-            <label class="field">Model
+            <label class="field"><span data-i18n="lblModel">Model</span>
               <select id="whisperModel">
-                <option value="tiny">tiny (en hızlı)</option>
+                <option value="tiny">tiny (fastest)</option>
                 <option value="base">base</option>
-                <option value="small">small (CPU önerilen)</option>
-                <option value="medium">medium (CPU dengeli)</option>
-                <option value="large-v3-turbo">large-v3-turbo (GPU önerilen)</option>
-                <option value="large-v3">large-v3 (en yüksek doğruluk)</option>
+                <option value="small">small (CPU recommended)</option>
+                <option value="medium">medium (CPU balanced)</option>
+                <option value="large-v3-turbo">large-v3-turbo (GPU recommended)</option>
+                <option value="large-v3">large-v3 (highest accuracy)</option>
               </select>
             </label>
-            <label class="field">Cihaz
+            <label class="field"><span data-i18n="lblDevice">Device</span>
               <select id="whisperDevice">
                 <option value="auto">auto</option>
                 <option value="cpu">cpu</option>
                 <option value="cuda">cuda (NVIDIA)</option>
               </select>
             </label>
-            <label class="field">Precision (compute_type)
+            <label class="field"><span data-i18n="lblCompute">Precision (compute_type)</span>
               <select id="whisperCompute">
                 <option value="auto">auto</option>
                 <option value="int8">int8 (CPU)</option>
@@ -397,8 +450,8 @@ HTML_TEMPLATE = """<!doctype html>
           </div>
 
           <div class="checks">
-            <label><input type="checkbox" id="vadFilter" checked /> Silero VAD (sessizlikleri atla, halüsinasyonu önle)</label>
-            <label><input type="checkbox" id="dualChannel" checked /> Çift kanal konuşmacı ayrımı (Sol=Sen, Sağ=Karşı Taraf)</label>
+            <label><input type="checkbox" id="vadFilter" checked /> <span data-i18n="chkVad">Silero VAD (skip silence, prevent hallucinations)</span></label>
+            <label><input type="checkbox" id="dualChannel" checked /> <span data-i18n="chkDual">Dual-channel speaker split (Left = Mic, Right = Remote)</span></label>
           </div>
         </div>
 
@@ -406,7 +459,7 @@ HTML_TEMPLATE = """<!doctype html>
           <div class="quick-presets">
             <button type="button" onclick="applyApiPreset('groq')">Groq (whisper-large-v3-turbo)</button>
             <button type="button" onclick="applyApiPreset('openai')">OpenAI (whisper-1)</button>
-            <button type="button" onclick="applyApiPreset('localgpu')">Self-hosted GPU Sunucu</button>
+            <button type="button" onclick="applyApiPreset('localgpu')">Self-hosted GPU Server</button>
           </div>
           <div class="row">
             <label class="field">Base URL
@@ -415,7 +468,7 @@ HTML_TEMPLATE = """<!doctype html>
             <label class="field">Model
               <input type="text" id="apiModel" />
             </label>
-            <label class="field">API Key Ortam Değişkeni
+            <label class="field"><span data-i18n="lblApiKeyEnv">API Key Env Var</span>
               <input type="text" id="apiKeyEnv" />
             </label>
           </div>
@@ -426,58 +479,64 @@ HTML_TEMPLATE = """<!doctype html>
       <section class="card span-5">
         <h2>
           <span>Google Calendar</span>
-          <span id="googleBadge" class="badge"><span class="dot idle"></span>Kontrol ediliyor</span>
+          <span id="googleBadge" class="badge"><span class="dot idle"></span>...</span>
         </h2>
-        <p class="sub">Salt okunur (<code>calendar.readonly</code>) OAuth2 bağlantısı.</p>
+        <p class="sub" data-i18n="calSub">Read-only (<code>calendar.readonly</code>) OAuth2 connection.</p>
 
         <div class="google-box">
-          <div id="googleHint" class="hint">Google Cloud Desktop OAuth <code>credentials.json</code> dosyasını yükleyip giriş yap.</div>
+          <div id="googleHint" class="hint"></div>
           <div class="google-actions">
             <input type="file" id="credsFile" accept=".json" class="hidden" onchange="uploadCredentials(this)" />
-            <button class="btn" onclick="document.getElementById('credsFile').click()">credentials.json Yükle</button>
-            <button id="btnGoogleLogin" class="btn btn-google" onclick="googleLogin()">Google ile Giriş Yap</button>
-            <button id="btnGoogleLogout" class="btn hidden" onclick="googleLogout()">Çıkış</button>
+            <button class="btn" onclick="document.getElementById('credsFile').click()" data-i18n="btnUploadCreds">Upload credentials.json</button>
+            <button id="btnGoogleLogin" class="btn btn-google" onclick="googleLogin()">Sign in with Google</button>
+            <button id="btnGoogleLogout" class="btn hidden" onclick="googleLogout()" data-i18n="btnLogout">Sign Out</button>
           </div>
           <div id="googleError" class="hint" style="color: var(--danger);"></div>
         </div>
 
         <div class="row">
-          <label class="field">Kontrol Aralığı (sn)
+          <label class="field"><span data-i18n="lblPoll">Poll Interval (sec)</span>
             <input type="number" id="calPoll" min="15" max="600" value="60" />
           </label>
-          <label class="field">Ön Bildirim (dk)
+          <label class="field"><span data-i18n="lblLead">Lead Notice (min)</span>
             <input type="number" id="calLead" min="0" max="15" value="1" />
           </label>
         </div>
         <div class="checks">
-          <label><input type="checkbox" id="calEnabled" checked /> Takvim izleyici aktif</label>
-          <label><input type="checkbox" id="calFilter" checked /> Yalnız toplantı linki veya 2+ katılımcı</label>
+          <label><input type="checkbox" id="calEnabled" checked /> <span data-i18n="chkCalEnabled">Calendar watcher enabled</span></label>
+          <label><input type="checkbox" id="calFilter" checked /> <span data-i18n="chkCalFilter">Only events with meeting link or 2+ attendees</span></label>
         </div>
       </section>
 
-      <!-- RECORDER & VAULT CARD -->
-      <section class="card span-12">
-        <h2>Ses Kayıt Motoru &amp; Not Kasası (Obsidian / Markdown)</h2>
-        <p class="sub">Hem Windows hem Linux'ta aynı ayar dosyasıyla çalışır.</p>
+      <!-- RECORDER, VAULT & SUMMARIZER CARD -->
+      <section class="card">
+        <h2 data-i18n="recVaultTitle">Audio Recorder &amp; Notes Vault (Obsidian / Markdown)</h2>
+        <p class="sub" data-i18n="recVaultSub">Works identically on Windows and Linux with a single config file.</p>
         <div class="row">
-          <label class="field">Ses Kayıt Motoru
+          <label class="field"><span data-i18n="lblRecBackend">Audio Recorder</span>
             <select id="recorderBackend" onchange="toggleObsFields()">
               <option value="native">Native (Linux PipeWire / Windows WASAPI)</option>
               <option value="obs">OBS Studio (obs-websocket v5)</option>
             </select>
           </label>
-          <label class="field">Kendi Adın (Sol Kanal &amp; Görev Sahibi)
+          <label class="field"><span data-i18n="lblSelfName">Your Name (Left Channel &amp; Task Owner)</span>
             <input type="text" id="selfName" />
           </label>
-          <label class="field">Dil
+          <label class="field"><span data-i18n="lblLang">Transcript &amp; Summary Language</span>
             <select id="language">
+              <option value="en">English (en)</option>
               <option value="tr">Türkçe (tr)</option>
-              <option value="en">İngilizce (en)</option>
-              <option value="auto">Otomatik (auto)</option>
+              <option value="auto">Auto (auto)</option>
             </select>
           </label>
-          <label class="field">Vault Yolu (Obsidian / Markdown)
+          <label class="field"><span data-i18n="lblVaultPath">Vault Path (Obsidian / Markdown)</span>
             <input type="text" id="vaultPath" />
+          </label>
+          <label class="field"><span data-i18n="lblMeetingsSubdir">Meetings Subfolder</span>
+            <input type="text" id="meetingsSubdir" placeholder="Meetings" />
+          </label>
+          <label class="field"><span data-i18n="lblRetention">Audio Retention (days, 0 = keep)</span>
+            <input type="number" id="retentionDays" min="0" max="3650" value="14" />
           </label>
         </div>
 
@@ -488,42 +547,54 @@ HTML_TEMPLATE = """<!doctype html>
           <label class="field">OBS Port
             <input type="number" id="obsPort" value="4455" />
           </label>
-          <label class="field">OBS Parola
-            <input type="password" id="obsPassword" placeholder="Değiştirmek için gir" />
+          <label class="field"><span data-i18n="lblObsPass">OBS Password</span>
+            <input type="password" id="obsPassword" placeholder="Enter to update" />
           </label>
         </div>
 
         <div class="checks">
-          <label><input type="checkbox" id="autoSync" checked /> Toplantı notu sonrası otomatik <code>beyin.py sync</code></label>
+          <label><input type="checkbox" id="autoSync" checked /> <span data-i18n="chkAutoSync">Auto-run <code>beyin.py sync</code> if present in vault</span></label>
         </div>
 
         <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
-        <h2 style="margin-bottom:4px;">Özetleyici &amp; Limit Koruması (Fallback)</h2>
-        <p class="sub">Claude limiti dolarsa sıradaki yedek özetleyiciye geçer; hepsi başarısızsa ham transkripti Inbox'a taslak olarak kaydeder.</p>
+        <h2 style="margin-bottom:4px;" data-i18n="sumTitle">Summarizer &amp; Rate-Limit Fallback</h2>
+        <p class="sub" data-i18n="sumSub">If Claude hits a rate limit, automatically falls back to the next provider; if all fail, writes raw transcript as a draft.</p>
 
         <div class="row">
-          <label class="field">Birincil Özetleyici
+          <label class="field"><span data-i18n="lblSumPrimary">Primary Summarizer</span>
             <select id="sumProvider">
               <option value="claude">Claude CLI (claude -p)</option>
               <option value="codex">Codex CLI (codex exec)</option>
-              <option value="ollama">Yerel Ollama (limitsiz / offline)</option>
-              <option value="openai-api">OpenAI-uyumlu API</option>
+              <option value="ollama">Local Ollama (unlimited / offline)</option>
+              <option value="openai-api">OpenAI-compatible API</option>
             </select>
           </label>
-          <label class="field">Yedek Sırası (virgülle)
+          <label class="field"><span data-i18n="lblSumFallbacks">Fallback Order (comma-separated)</span>
             <input type="text" id="sumFallbacks" placeholder="codex, ollama" />
           </label>
-          <label class="field">Ollama Model (yedek / yerel)
+          <label class="field"><span data-i18n="lblOllamaModel">Ollama Model (fallback / local)</span>
             <input type="text" id="ollamaModel" placeholder="qwen2.5:7b" />
           </label>
         </div>
         <div class="checks">
-          <label><input type="checkbox" id="saveDraftOnFail" checked /> Tüm özetleyiciler başarısız olursa ham transkripti Inbox'a taslak olarak yaz</label>
+          <label><input type="checkbox" id="saveDraftOnFail" checked /> <span data-i18n="chkDraftFallback">Save raw transcript draft to Inbox if all summarizers fail</span></label>
         </div>
 
         <div class="footer-bar">
           <span id="lastReportInfo" class="hint"></span>
-          <button class="btn btn-primary" onclick="saveSettings()">Ayarları Kaydet</button>
+          <button class="btn btn-primary" onclick="saveSettings()" data-i18n="btnSave">Save Settings</button>
+        </div>
+      </section>
+
+      <!-- RECORDINGS HISTORY CARD -->
+      <section class="card">
+        <h2>
+          <span data-i18n="recHistoryTitle">Recent Recordings &amp; Re-process</span>
+          <button class="btn btn-sm" onclick="refreshRecordings()" data-i18n="btnRefresh">Refresh</button>
+        </h2>
+        <p class="sub" data-i18n="recHistorySub">Re-summarize any past recording in one click — reuses cached <code>.transcript.txt</code> when available so Whisper does not re-run.</p>
+        <div id="recordingsList" class="rec-list">
+          <span class="hint" data-i18n="noRecordings">No local recordings yet.</span>
         </div>
       </section>
     </div>
@@ -537,6 +608,169 @@ HTML_TEMPLATE = """<!doctype html>
     let selectedWhisperBackend = "local";
     let selectedWhisperProfile = "auto";
     let initialLoaded = false;
+    let uiLang = localStorage.getItem("zabit_ui_lang") || "en";
+
+    const I18N = {
+      en: {
+        titlePlaceholder: "Meeting title (optional)",
+        btnStart: "Start Recording",
+        btnStop: "Stop & Process",
+        stateIdle: "Idle",
+        stateRecording: "Recording",
+        stateProcessing: "Processing...",
+        whisperTitle: "Whisper Transcription",
+        whisperSub: "Pick a local CPU/GPU profile tailored to your hardware, or use an OpenAI-compatible API.",
+        tabLocal: "Local (faster-whisper)",
+        tabApi: "API (Groq / OpenAI / GPU Server)",
+        lblModel: "Model",
+        lblDevice: "Device",
+        lblCompute: "Precision (compute_type)",
+        chkVad: "Silero VAD (skip silence, prevent hallucinations)",
+        chkDual: "Dual-channel speaker split (Left = Mic, Right = Remote)",
+        lblApiKeyEnv: "API Key Env Var",
+        calSub: "Read-only (<code>calendar.readonly</code>) OAuth2 connection.",
+        btnUploadCreds: "Upload credentials.json",
+        btnGoogleSignIn: "Sign in with Google",
+        btnGoogleReauth: "Re-authenticate",
+        btnLogout: "Sign Out",
+        lblPoll: "Poll Interval (sec)",
+        lblLead: "Lead Notice (min)",
+        chkCalEnabled: "Calendar watcher enabled",
+        chkCalFilter: "Only events with meeting link or 2+ attendees",
+        recVaultTitle: "Audio Recorder & Notes Vault (Obsidian / Markdown)",
+        recVaultSub: "Works identically on Windows and Linux with a single config file.",
+        lblRecBackend: "Audio Recorder",
+        lblSelfName: "Your Name (Left Channel & Task Owner)",
+        lblLang: "Transcript & Summary Language",
+        lblVaultPath: "Vault Path (Obsidian / Markdown)",
+        lblMeetingsSubdir: "Meetings Subfolder",
+        lblRetention: "Audio Retention (days, 0 = keep)",
+        lblObsPass: "OBS Password",
+        chkAutoSync: "Auto-run <code>beyin.py sync</code> if present in vault",
+        sumTitle: "Summarizer & Rate-Limit Fallback",
+        sumSub: "If Claude hits a rate limit, automatically falls back to the next provider; if all fail, writes raw transcript as a draft.",
+        lblSumPrimary: "Primary Summarizer",
+        lblSumFallbacks: "Fallback Order (comma-separated)",
+        lblOllamaModel: "Ollama Model (fallback / local)",
+        chkDraftFallback: "Save raw transcript draft to Inbox if all summarizers fail",
+        btnSave: "Save Settings",
+        recHistoryTitle: "Recent Recordings & Re-process",
+        recHistorySub: "Re-summarize any past recording in one click — reuses cached <code>.transcript.txt</code> when available so Whisper does not re-run.",
+        btnRefresh: "Refresh",
+        noRecordings: "No local recordings yet.",
+        cachedBadge: "Transcript cached",
+        btnReprocess: "Re-process",
+        hwLabel: "Hardware",
+        hwRecommended: "Recommended",
+        hwNoGpu: "No NVIDIA GPU (CPU mode)",
+        gConnected: "Connected",
+        gNotSignedIn: "Not signed in",
+        gMissingCreds: "credentials.json missing",
+        gWaiting: "Waiting for browser consent...",
+        gHintConnected: "Google Calendar read-only connection is active.",
+        gHintReady: "credentials.json is ready — click Sign in with Google.",
+        gHintMissing: "Upload your Google Cloud Desktop OAuth <code>credentials.json</code> first.",
+        toastSaved: "Settings saved.",
+        toastCredsSaved: "credentials.json saved.",
+        toastLoginStarted: "Opening Google sign-in in your browser...",
+        toastLoggedOut: "Disconnected Google Calendar.",
+        toastRecStarted: "Recording started.",
+        toastRecStopped: "Recording stopped — transcribing and summarizing...",
+        toastReprocess: "Re-processing started...",
+      },
+      tr: {
+        titlePlaceholder: "Toplantı başlığı (isteğe bağlı)",
+        btnStart: "Kaydı Başlat",
+        btnStop: "Durdur & İşle",
+        stateIdle: "Beklemede",
+        stateRecording: "Kayıtta",
+        stateProcessing: "İşleniyor...",
+        whisperTitle: "Whisper Transkripsiyon Seçenekleri",
+        whisperSub: "Donanımına göre yerel CPU/GPU profili seç veya OpenAI-uyumlu API kullan.",
+        tabLocal: "Yerel (faster-whisper)",
+        tabApi: "API (Groq / OpenAI / GPU Sunucu)",
+        lblModel: "Model",
+        lblDevice: "Cihaz",
+        lblCompute: "Precision (compute_type)",
+        chkVad: "Silero VAD (sessizlikleri atla, halüsinasyonu önle)",
+        chkDual: "Çift kanal konuşmacı ayrımı (Sol = Sen, Sağ = Karşı Taraf)",
+        lblApiKeyEnv: "API Key Ortam Değişkeni",
+        calSub: "Salt okunur (<code>calendar.readonly</code>) OAuth2 bağlantısı.",
+        btnUploadCreds: "credentials.json Yükle",
+        btnGoogleSignIn: "Google ile Giriş Yap",
+        btnGoogleReauth: "Yeniden Yetkilendir",
+        btnLogout: "Çıkış",
+        lblPoll: "Kontrol Aralığı (sn)",
+        lblLead: "Ön Bildirim (dk)",
+        chkCalEnabled: "Takvim izleyici aktif",
+        chkCalFilter: "Yalnız toplantı linki veya 2+ katılımcı",
+        recVaultTitle: "Ses Kayıt Motoru & Not Kasası (Obsidian / Markdown)",
+        recVaultSub: "Hem Windows hem Linux'ta aynı ayar dosyasıyla çalışır.",
+        lblRecBackend: "Ses Kayıt Motoru",
+        lblSelfName: "Kendi Adın (Sol Kanal & Görev Sahibi)",
+        lblLang: "Transkript & Özet Dili",
+        lblVaultPath: "Vault Yolu (Obsidian / Markdown)",
+        lblMeetingsSubdir: "Toplantı Alt Klasörü",
+        lblRetention: "Kayıt Saklama (gün, 0 = sınırsız)",
+        lblObsPass: "OBS Parola",
+        chkAutoSync: "Kasada varsa otomatik <code>beyin.py sync</code>",
+        sumTitle: "Özetleyici & Limit Koruması (Fallback)",
+        sumSub: "Claude limiti dolarsa sıradaki yedek özetleyiciye geçer; hepsi başarısızsa ham transkripti Inbox'a taslak olarak kaydeder.",
+        lblSumPrimary: "Birincil Özetleyici",
+        lblSumFallbacks: "Yedek Sırası (virgülle)",
+        lblOllamaModel: "Ollama Model (yedek / yerel)",
+        chkDraftFallback: "Tüm özetleyiciler başarısız olursa ham transkripti Inbox'a taslak yaz",
+        btnSave: "Ayarları Kaydet",
+        recHistoryTitle: "Kayıt Geçmişi & Tekrar Özetle",
+        recHistorySub: "Eski bir kaydı tek tıkla tekrar işle — önbellekte <code>.transcript.txt</code> varsa Whisper yeniden çalışmaz.",
+        btnRefresh: "Yenile",
+        noRecordings: "Henüz yerel kayıt yok.",
+        cachedBadge: "Transkript önbellekte",
+        btnReprocess: "Tekrar Özetle",
+        hwLabel: "Donanım",
+        hwRecommended: "Önerilen",
+        hwNoGpu: "NVIDIA GPU yok (CPU modu)",
+        gConnected: "Bağlı",
+        gNotSignedIn: "Giriş yapılmadı",
+        gMissingCreds: "credentials.json eksik",
+        gWaiting: "Tarayıcıda onay bekleniyor...",
+        gHintConnected: "Google Calendar salt-okunur bağlantısı aktif.",
+        gHintReady: "credentials.json hazır — Google ile giriş yapabilirsin.",
+        gHintMissing: "Önce Google Cloud Desktop OAuth <code>credentials.json</code> dosyasını yükle.",
+        toastSaved: "Ayarlar kaydedildi.",
+        toastCredsSaved: "credentials.json kaydedildi.",
+        toastLoginStarted: "Google giriş penceresi tarayıcıda açılıyor...",
+        toastLoggedOut: "Google Calendar bağlantısı kesildi.",
+        toastRecStarted: "Kayıt başladı.",
+        toastRecStopped: "Kayıt durduruldu, Whisper ve özetleyici işliyor...",
+        toastReprocess: "Yeniden işleme başlatıldı...",
+      },
+    };
+
+    function t(key) {
+      return (I18N[uiLang] && I18N[uiLang][key]) || I18N.en[key] || key;
+    }
+
+    function applyI18n() {
+      document.documentElement.lang = uiLang;
+      document.getElementById("langEn").classList.toggle("active", uiLang === "en");
+      document.getElementById("langTr").classList.toggle("active", uiLang === "tr");
+      document.getElementById("manualTitle").placeholder = t("titlePlaceholder");
+      document.getElementById("btnStart").textContent = t("btnStart");
+      document.getElementById("btnStop").textContent = t("btnStop");
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const key = el.getAttribute("data-i18n");
+        el.innerHTML = t(key);
+      });
+      if (currentState) updateStatusUI(currentState);
+    }
+
+    function setUiLang(lang) {
+      uiLang = lang === "tr" ? "tr" : "en";
+      localStorage.setItem("zabit_ui_lang", uiLang);
+      applyI18n();
+      refreshRecordings();
+    }
 
     function showToast(msg) {
       const el = document.getElementById("toast");
@@ -555,9 +789,7 @@ HTML_TEMPLATE = """<!doctype html>
         body: JSON.stringify(payload || {}),
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || ("HTTP " + resp.status));
-      }
+      if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
       return data;
     }
 
@@ -603,8 +835,10 @@ HTML_TEMPLATE = """<!doctype html>
       const items = [
         {
           name: "auto",
-          badge: "Önerilen: " + recommended,
-          desc: "Donanımı algılayıp GPU varsa CUDA, yoksa CPU int8 seçer."
+          badge: t("hwRecommended") + ": " + recommended,
+          desc: uiLang === "tr"
+            ? "Donanımı algılayıp GPU varsa CUDA, yoksa CPU int8 seçer."
+            : "Auto-detects NVIDIA GPU (CUDA) or falls back to CPU int8."
         },
         ...profiles.map(p => ({
           name: p.name,
@@ -613,8 +847,10 @@ HTML_TEMPLATE = """<!doctype html>
         })),
         {
           name: "custom",
-          badge: "Manuel",
-          desc: "Model, cihaz (CPU/CUDA) ve precision değerlerini elle seç."
+          badge: uiLang === "tr" ? "Manuel" : "Manual",
+          desc: uiLang === "tr"
+            ? "Model, cihaz (CPU/CUDA) ve precision değerlerini elle seç."
+            : "Manually choose model, device (CPU/CUDA), and precision."
         }
       ];
       grid.innerHTML = items.map(item => `
@@ -632,21 +868,21 @@ HTML_TEMPLATE = """<!doctype html>
     function updateStatusUI(data) {
       currentState = data;
 
-      // Top state badge
       const dot = document.getElementById("stateDot");
       const lbl = document.getElementById("stateLabel");
       dot.className = "dot " + data.state;
-      lbl.textContent = data.state === "recording" ? "Kayıtta" : (data.state === "processing" ? "İşleniyor..." : "Beklemede");
+      lbl.textContent = data.state === "recording"
+        ? t("stateRecording")
+        : (data.state === "processing" ? t("stateProcessing") : t("stateIdle"));
 
       document.getElementById("btnStart").classList.toggle("hidden", data.state !== "idle");
       document.getElementById("btnStop").classList.toggle("hidden", data.state !== "recording");
 
-      // Hardware banner
       const hw = data.hardware;
-      const gpuText = hw.gpu ? `${hw.gpu.name} (${hw.gpu.vram_mb} MB VRAM)` : "NVIDIA GPU yok (CPU modu)";
+      const gpuText = hw.gpu ? `${hw.gpu.name} (${hw.gpu.vram_mb} MB VRAM)` : t("hwNoGpu");
       document.getElementById("hwBanner").innerHTML =
-        `<span><strong>Donanım:</strong> ${hw.os_name} · ${hw.cpu_cores} çekirdek · ${gpuText}</span>` +
-        `<span><strong>Önerilen:</strong> ${hw.recommended_profile} (${hw.recommended_compute_type})</span>`;
+        `<span><strong>${t("hwLabel")}:</strong> ${hw.os_name} · ${hw.cpu_cores} cores · ${gpuText}</span>` +
+        `<span><strong>${t("hwRecommended")}:</strong> ${hw.recommended_profile} (${hw.recommended_compute_type})</span>`;
 
       const res = data.resolved_whisper;
       document.getElementById("resolvedBadge").textContent =
@@ -654,7 +890,6 @@ HTML_TEMPLATE = """<!doctype html>
           ? `API · ${res.api_model}`
           : `${res.profile} · ${res.model} (${res.device}/${res.compute_type})`;
 
-      // Google Calendar badge
       const g = data.google;
       const gBadge = document.getElementById("googleBadge");
       const gBtn = document.getElementById("btnGoogleLogin");
@@ -662,41 +897,43 @@ HTML_TEMPLATE = """<!doctype html>
       document.getElementById("googleError").textContent = g.auth_error || "";
 
       if (g.auth_in_progress) {
-        gBadge.innerHTML = '<span class="dot processing"></span>Tarayıcıda onay bekleniyor...';
+        gBadge.innerHTML = `<span class="dot processing"></span>${t("gWaiting")}`;
         gBtn.disabled = true;
       } else if (g.is_authenticated) {
-        gBadge.innerHTML = '<span class="dot ok"></span>Bağlı';
-        gBtn.textContent = "Yeniden Yetkilendir";
+        gBadge.innerHTML = `<span class="dot ok"></span>${t("gConnected")}`;
+        gBtn.textContent = t("btnGoogleReauth");
         gBtn.disabled = false;
         gOut.classList.remove("hidden");
-        document.getElementById("googleHint").textContent = "Google Calendar salt-okunur bağlantısı aktif.";
+        document.getElementById("googleHint").textContent = t("gHintConnected");
       } else if (g.has_credentials) {
-        gBadge.innerHTML = '<span class="dot idle"></span>Giriş yapılmadı';
-        gBtn.textContent = "Google ile Giriş Yap";
+        gBadge.innerHTML = `<span class="dot idle"></span>${t("gNotSignedIn")}`;
+        gBtn.textContent = t("btnGoogleSignIn");
         gBtn.disabled = false;
         gOut.classList.add("hidden");
-        document.getElementById("googleHint").textContent = "credentials.json hazır — Google ile giriş yapabilirsin.";
+        document.getElementById("googleHint").textContent = t("gHintReady");
       } else {
-        gBadge.innerHTML = '<span class="dot processing"></span>credentials.json eksik';
-        gBtn.textContent = "Google ile Giriş Yap";
+        gBadge.innerHTML = `<span class="dot processing"></span>${t("gMissingCreds")}`;
+        gBtn.textContent = t("btnGoogleSignIn");
         gBtn.disabled = true;
         gOut.classList.add("hidden");
-        document.getElementById("googleHint").innerHTML = "Önce Google Cloud Desktop OAuth <code>credentials.json</code> dosyasını yükle.";
+        document.getElementById("googleHint").innerHTML = t("gHintMissing");
       }
 
-      // Last report
       const info = document.getElementById("lastReportInfo");
       if (data.last_error) {
-        info.textContent = "Son hata: " + data.last_error;
+        info.textContent = "Error: " + data.last_error;
         info.style.color = "var(--danger)";
       } else if (data.last_report) {
-        info.textContent = `Son not: ${data.last_report.note_path} (+${data.last_report.tasks_added} onay bekleyen görev)`;
+        info.textContent = `${data.last_report.note_path} (+${data.last_report.tasks_added} tasks)`;
         info.style.color = "var(--muted)";
       }
 
       if (!initialLoaded) {
         initialLoaded = true;
         const c = data.config;
+        if (!localStorage.getItem("zabit_ui_lang") && c.general.language === "tr") {
+          uiLang = "tr";
+        }
         selectedWhisperBackend = c.whisper.backend;
         selectedWhisperProfile = c.whisper.profile;
         renderProfiles(data.profiles, hw.recommended_profile);
@@ -718,11 +955,13 @@ HTML_TEMPLATE = """<!doctype html>
         document.getElementById("recorderBackend").value = c.recorder.backend;
         document.getElementById("obsHost").value = c.recorder.obs_host;
         document.getElementById("obsPort").value = c.recorder.obs_port;
+        document.getElementById("retentionDays").value = c.recorder.retention_days ?? 14;
         toggleObsFields();
 
         document.getElementById("selfName").value = c.general.self_name;
         document.getElementById("language").value = c.general.language;
         document.getElementById("vaultPath").value = c.vault.path;
+        document.getElementById("meetingsSubdir").value = c.vault.meetings_subdir || "Meetings";
         document.getElementById("autoSync").checked = !!c.vault.auto_sync;
 
         if (c.claude) {
@@ -731,6 +970,9 @@ HTML_TEMPLATE = """<!doctype html>
           document.getElementById("ollamaModel").value = c.claude.ollama_model || "qwen2.5:7b";
           document.getElementById("saveDraftOnFail").checked = c.claude.save_draft_on_failure !== false;
         }
+        applyI18n();
+      } else {
+        renderProfiles(data.profiles, hw.recommended_profile);
       }
     }
 
@@ -744,6 +986,46 @@ HTML_TEMPLATE = """<!doctype html>
       }
     }
 
+    async function refreshRecordings() {
+      try {
+        const resp = await fetch("/api/recordings");
+        const data = await resp.json();
+        const box = document.getElementById("recordingsList");
+        const list = data.recordings || [];
+        if (!list.length) {
+          box.innerHTML = `<span class="hint">${t("noRecordings")}</span>`;
+          return;
+        }
+        box.innerHTML = list.map(r => {
+          const sizeStr = r.size_kb >= 1024 ? (r.size_kb / 1024).toFixed(1) + " MB" : r.size_kb + " KB";
+          const cached = r.has_transcript ? `<span class="tag-ok">${t("cachedBadge")}</span>` : "";
+          const safeName = r.filename.replace(/'/g, "\\'");
+          return `
+            <div class="rec-item">
+              <div class="rec-meta">
+                <strong>${r.filename}</strong>
+                <span class="hint">${sizeStr}</span>
+                ${cached}
+              </div>
+              <button class="btn btn-sm" onclick="reprocessRecording('${safeName}')">${t("btnReprocess")}</button>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function reprocessRecording(filename) {
+      try {
+        await apiPost("/api/recordings/reprocess", { filename });
+        showToast(t("toastReprocess"));
+        await refreshStatus();
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
     async function saveSettings() {
       const payload = {
         general: {
@@ -752,6 +1034,7 @@ HTML_TEMPLATE = """<!doctype html>
         },
         vault: {
           path: document.getElementById("vaultPath").value.trim(),
+          meetings_subdir: document.getElementById("meetingsSubdir").value.trim() || "Meetings",
           auto_sync: document.getElementById("autoSync").checked,
         },
         recorder: {
@@ -759,6 +1042,7 @@ HTML_TEMPLATE = """<!doctype html>
           obs_host: document.getElementById("obsHost").value.trim() || "127.0.0.1",
           obs_port: parseInt(document.getElementById("obsPort").value, 10) || 4455,
           obs_password: document.getElementById("obsPassword").value,
+          retention_days: parseInt(document.getElementById("retentionDays").value, 10) || 0,
         },
         whisper: {
           backend: selectedWhisperBackend,
@@ -791,9 +1075,9 @@ HTML_TEMPLATE = """<!doctype html>
       try {
         const data = await apiPost("/api/config", payload);
         updateStatusUI(data);
-        showToast("Ayarlar kaydedildi.");
+        showToast(t("toastSaved"));
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       }
     }
 
@@ -803,10 +1087,10 @@ HTML_TEMPLATE = """<!doctype html>
       const text = await file.text();
       try {
         await apiPost("/api/google/credentials", { content: text });
-        showToast("credentials.json kaydedildi.");
+        showToast(t("toastCredsSaved"));
         await refreshStatus();
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       } finally {
         input.value = "";
       }
@@ -815,20 +1099,20 @@ HTML_TEMPLATE = """<!doctype html>
     async function googleLogin() {
       try {
         await apiPost("/api/google/login", {});
-        showToast("Google giriş penceresi tarayıcıda açılıyor...");
+        showToast(t("toastLoginStarted"));
         await refreshStatus();
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       }
     }
 
     async function googleLogout() {
       try {
         await apiPost("/api/google/logout", {});
-        showToast("Google Calendar bağlantısı kesildi.");
+        showToast(t("toastLoggedOut"));
         await refreshStatus();
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       }
     }
 
@@ -836,24 +1120,27 @@ HTML_TEMPLATE = """<!doctype html>
       try {
         const title = document.getElementById("manualTitle").value.trim();
         await apiPost("/api/recording/start", { title });
-        showToast("Kayıt başladı.");
+        showToast(t("toastRecStarted"));
         await refreshStatus();
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       }
     }
 
     async function stopRecording() {
       try {
         await apiPost("/api/recording/stop", {});
-        showToast("Kayıt durduruldu, Whisper ve Claude işliyor...");
+        showToast(t("toastRecStopped"));
         await refreshStatus();
+        setTimeout(refreshRecordings, 1500);
       } catch (err) {
-        showToast("Hata: " + err.message);
+        showToast("Error: " + err.message);
       }
     }
 
+    applyI18n();
     refreshStatus();
+    refreshRecordings();
     setInterval(refreshStatus, 2500);
   </script>
 </body>

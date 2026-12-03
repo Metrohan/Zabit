@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from zabit.calendar_watcher import authenticate_google_calendar
-from zabit.config import WHISPER_PROFILES, default_config_path, save_config
-from zabit.controller import PipelineController
+from zabit.config import WHISPER_PROFILES, default_config_path, default_data_dir, save_config
+from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import detect_hardware
+from zabit.retention import AUDIO_EXTENSIONS
 from zabit.summarizer import SUPPORTED_SUMMARIZERS
 from zabit.web_page import render_dashboard_html
 
@@ -27,6 +28,7 @@ class WebUIServer:
         controller: PipelineController,
         *,
         config_path: Path | None = None,
+        recordings_dir: Path | None = None,
         host: str = "127.0.0.1",
         port: int = 8765,
         auth_fn: Callable[[Path, Path], Any] = authenticate_google_calendar,
@@ -35,6 +37,7 @@ class WebUIServer:
             raise ValueError("Web UI güvenlik gereği yalnızca 127.0.0.1 üzerinde dinleyebilir.")
         self.controller = controller
         self.config_path = config_path or default_config_path()
+        self.recordings_dir = recordings_dir or (default_data_dir() / "recordings")
         self.host = host
         self.port = port
         self._auth_fn = auth_fn
@@ -116,6 +119,7 @@ class WebUIServer:
                 },
                 "vault": {
                     "path": str(cfg.vault.path),
+                    "meetings_subdir": cfg.vault.meetings_subdir,
                     "auto_sync": cfg.vault.auto_sync,
                 },
                 "recorder": {
@@ -123,6 +127,7 @@ class WebUIServer:
                     "obs_host": cfg.recorder.obs_host,
                     "obs_port": cfg.recorder.obs_port,
                     "has_obs_password": bool(cfg.recorder.obs_password),
+                    "retention_days": cfg.recorder.retention_days,
                 },
                 "whisper": {
                     "backend": cfg.whisper.backend,
@@ -167,6 +172,8 @@ class WebUIServer:
         vault = body.get("vault") or {}
         if "path" in vault and str(vault["path"]).strip():
             cfg.vault.path = Path(str(vault["path"]).strip()).expanduser()
+        if "meetings_subdir" in vault and str(vault["meetings_subdir"]).strip():
+            cfg.vault.meetings_subdir = str(vault["meetings_subdir"]).strip()
         if "auto_sync" in vault:
             cfg.vault.auto_sync = bool(vault["auto_sync"])
 
@@ -182,6 +189,8 @@ class WebUIServer:
             cfg.recorder.obs_port = int(rec["obs_port"])
         if "obs_password" in rec and str(rec["obs_password"]) != "":
             cfg.recorder.obs_password = str(rec["obs_password"])
+        if "retention_days" in rec:
+            cfg.recorder.retention_days = max(0, int(rec["retention_days"]))
 
         wh = body.get("whisper") or {}
         if "backend" in wh:
@@ -297,6 +306,44 @@ class WebUIServer:
         with self._auth_lock:
             self._auth_error = None
 
+    def list_recordings(self, limit: int = 25) -> list[dict[str, Any]]:
+        """List local audio recordings newest-first with transcript cache status."""
+        if not self.recordings_dir.is_dir():
+            return []
+        entries: list[tuple[float, Path]] = []
+        for item in self.recordings_dir.iterdir():
+            if item.is_file() and item.suffix.lower() in AUDIO_EXTENSIONS:
+                try:
+                    entries.append((item.stat().st_mtime, item))
+                except OSError:
+                    continue
+        entries.sort(key=lambda pair: pair[0], reverse=True)
+        out: list[dict[str, Any]] = []
+        for mtime, path in entries[:limit]:
+            cache = path.with_suffix(path.suffix + ".transcript.txt")
+            out.append(
+                {
+                    "filename": path.name,
+                    "size_kb": round(path.stat().st_size / 1024, 1),
+                    "mtime": int(mtime),
+                    "has_transcript": cache.exists(),
+                }
+            )
+        return out
+
+    def resolve_recording_path(self, filename: str) -> Path:
+        """Strictly resolve a recording filename inside recordings_dir (blocks path traversal)."""
+        clean = filename.strip()
+        if not clean or Path(clean).name != clean or "/" in clean or "\\" in clean:
+            raise ValueError("Geçersiz kayıt dosya adı.")
+        base = self.recordings_dir.resolve()
+        candidate = (base / clean).resolve()
+        if candidate.parent != base or not candidate.is_file():
+            raise ValueError("Kayıt dosyası bulunamadı.")
+        if candidate.suffix.lower() not in AUDIO_EXTENSIONS:
+            raise ValueError("Desteklenmeyen dosya türü.")
+        return candidate
+
     def _make_handler(self):
         server_ref = self
 
@@ -355,6 +402,10 @@ class WebUIServer:
                     self._send_json(HTTPStatus.OK, server_ref.build_status_payload())
                     return
 
+                if self.path == "/api/recordings":
+                    self._send_json(HTTPStatus.OK, {"recordings": server_ref.list_recordings()})
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Bulunamadı."})
 
             def do_POST(self) -> None:
@@ -389,6 +440,15 @@ class WebUIServer:
                         return
                     if self.path == "/api/recording/stop":
                         server_ref.controller.stop_and_process(background=True)
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/recordings/reprocess":
+                        if server_ref.controller.state != PipelineState.IDLE:
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt veya işleme zaten aktif."})
+                            return
+                        rec_path = server_ref.resolve_recording_path(str(body.get("filename", "")))
+                        title = str(body.get("title", "")).strip() or None
+                        server_ref.controller.reprocess_recording(rec_path, title=title, background=True)
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Bulunamadı."})

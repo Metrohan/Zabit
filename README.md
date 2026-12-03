@@ -10,6 +10,8 @@
 
 [Türkçe Dokümantasyon (README.tr.md)](README.tr.md)
 
+![Zabıt Local Control Panel](docs/dashboard.png)
+
 ---
 
 ## Why Zabıt?

@@ -10,6 +10,7 @@ import pytest
 
 from zabit.config import AppConfig, CalendarConfig, VaultConfig, load_config
 from zabit.controller import PipelineController
+from zabit.models import SummaryResult
 from zabit.recorders.base import RecordingSession
 from zabit.web_ui import WebUIServer
 
@@ -150,5 +151,61 @@ def test_web_ui_status_csrf_config_and_google_flow(tmp_path: Path):
             r_rec = client.post("/api/recording/start", headers=headers, json={"title": "UI Test"})
             assert r_rec.status_code == 200
             assert client.get("/api/status").json()["state"] == "recording"
+    finally:
+        server.stop()
+
+
+def test_web_ui_recordings_list_and_reprocess_security(tmp_path: Path):
+    rec_dir = tmp_path / "recordings"
+    rec_dir.mkdir()
+    sample_wav = rec_dir / "2026-12-03-demo.wav"
+    sample_wav.write_bytes(b"RIFF0000WAVE")
+    sample_cache = rec_dir / "2026-12-03-demo.wav.transcript.txt"
+    sample_cache.write_text("[00:01] Alice: Reprocess test.", encoding="utf-8")
+
+    cfg = AppConfig(vault=VaultConfig(path=tmp_path / "vault", auto_sync=False))
+    ctrl = PipelineController(
+        cfg,
+        notifier=_QuietNotifier(),
+        summarize_fn=lambda _tr, _meta, _proj: SummaryResult(
+            project="inbox",
+            summary_markdown="## Executive Summary\n- Reprocessed ok.",
+            provider_used="codex",
+        ),
+    )
+    server = WebUIServer(ctrl, recordings_dir=rec_dir, port=0)
+    base_url = server.start().rstrip("/")
+
+    try:
+        with httpx.Client(base_url=base_url, timeout=5.0) as client:
+            r_list = client.get("/api/recordings")
+            assert r_list.status_code == 200
+            recs = r_list.json()["recordings"]
+            assert len(recs) == 1
+            assert recs[0]["filename"] == "2026-12-03-demo.wav"
+            assert recs[0]["has_transcript"] is True
+
+            headers = {"X-CSRF-Token": server.csrf_token}
+            # Path traversal must be rejected
+            r_trav = client.post(
+                "/api/recordings/reprocess",
+                headers=headers,
+                json={"filename": "../secret.wav"},
+            )
+            assert r_trav.status_code == 400
+
+            # Valid reprocess reuses cached transcript and writes vault note
+            r_ok = client.post(
+                "/api/recordings/reprocess",
+                headers=headers,
+                json={"filename": "2026-12-03-demo.wav"},
+            )
+            assert r_ok.status_code == 200
+            for _ in range(40):
+                if ctrl.last_report is not None:
+                    break
+                time.sleep(0.05)
+            assert ctrl.last_report is not None
+            assert ctrl.last_report.note_path.exists()
     finally:
         server.stop()

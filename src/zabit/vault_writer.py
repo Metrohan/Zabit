@@ -79,9 +79,13 @@ def render_meeting_note(
     transcript: str,
     *,
     matched_project: str,
+    language: str = "en",
 ) -> str:
     """Render the full Markdown note for the vault."""
     attendees_yaml = ", ".join(metadata.attendees) if metadata.attendees else ""
+    is_tr = language.lower().startswith("tr")
+    transcript_label = "Ham Transkript" if is_tr else "Raw Transcript"
+    tags_yaml = "[toplanti, transkript]" if is_tr else "[meeting, transcript]"
     lines = [
         "---",
         f"title: {metadata.title}",
@@ -90,7 +94,7 @@ def render_meeting_note(
         f"attendees: [{attendees_yaml}]",
         f"summarizer: {summary.provider_used or 'claude'}",
         "type: meeting",
-        "tags: [toplanti, transkript]",
+        f"tags: {tags_yaml}",
         "---",
         "",
         f"# {metadata.title} ({metadata.date})",
@@ -100,7 +104,7 @@ def render_meeting_note(
         "---",
         "",
         "<details>",
-        "<summary>Ham Transkript</summary>",
+        f"<summary>{transcript_label}</summary>",
         "",
         "```text",
         transcript.strip(),
@@ -112,9 +116,10 @@ def render_meeting_note(
     return "\n".join(lines)
 
 
-def _format_todo_line(task: ActionItem, note_stem: str) -> str:
+def _format_todo_line(task: ActionItem, note_stem: str, *, language: str = "en") -> str:
     desc = task.description.strip()
-    source_ref = f"(Kaynak: [[{note_stem}]])"
+    source_word = "Kaynak" if language.lower().startswith("tr") else "Source"
+    source_ref = f"({source_word}: [[{note_stem}]])"
     full_desc = f"{desc} {source_ref}".strip() if desc else source_ref
     return f"- [ ] {task.title} | deadline: {task.deadline} | {full_desc}"
 
@@ -127,6 +132,7 @@ def append_approval_queue(
     meeting_date: str,
     project: str,
     note_stem: str,
+    language: str = "en",
 ) -> Path | None:
     """Append user's own action items to the vault approval queue in Markdown checkbox format."""
     if not tasks:
@@ -136,19 +142,28 @@ def append_approval_queue(
     queue_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not queue_path.exists():
-        header = (
-            "# Onay Bekleyen Toplantı Görevleri\n\n"
-            "<!--\n"
-            "Toplantı pipeline'ı tarafından otomatik çıkarılan görevler burada birikir.\n"
-            "Onaylanan maddeler `🎯 100-Command-Center/Todo.md` içine taşınır.\n"
-            "-->\n\n"
-        )
+        if language.lower().startswith("tr"):
+            header = (
+                "# Onay Bekleyen Toplantı Görevleri\n\n"
+                "<!--\n"
+                "Zabıt tarafından otomatik çıkarılan görevler burada birikir.\n"
+                "Onaylanan maddeler ana görev listenize taşınır.\n"
+                "-->\n\n"
+            )
+        else:
+            header = (
+                "# Pending Meeting Tasks\n\n"
+                "<!--\n"
+                "Action items extracted automatically by Zabit land here for review.\n"
+                "Move approved items into your main task list.\n"
+                "-->\n\n"
+            )
         queue_path.write_text(header, encoding="utf-8")
 
     section_lines = [
         f"## {meeting_date} · {meeting_title} (`{project}`)",
         "",
-        *[_format_todo_line(t, note_stem) for t in tasks],
+        *[_format_todo_line(t, note_stem, language=language) for t in tasks],
         "",
     ]
     with queue_path.open("a", encoding="utf-8") as fh:
@@ -193,12 +208,14 @@ def write_to_vault(
     transcript: str,
     *,
     do_sync: bool | None = None,
+    language: str = "en",
 ) -> WriteReport:
     """Write the meeting note and approval queue items into the vault."""
     known_projects = set(list_vault_projects(vault_cfg))
     if summary.project in known_projects:
         matched_project = summary.project
-        target_dir = vault_cfg.path / vault_cfg.projects_dir / matched_project / "Toplantilar"
+        subdir = vault_cfg.meetings_subdir.strip() or "Meetings"
+        target_dir = vault_cfg.path / vault_cfg.projects_dir / matched_project / subdir
     else:
         matched_project = "inbox"
         target_dir = vault_cfg.path / vault_cfg.inbox_dir
@@ -212,6 +229,7 @@ def write_to_vault(
         summary,
         transcript,
         matched_project=matched_project,
+        language=language,
     )
     note_path.write_text(note_content, encoding="utf-8")
 
@@ -222,6 +240,7 @@ def write_to_vault(
         meeting_date=metadata.date,
         project=matched_project,
         note_stem=note_path.stem,
+        language=language,
     )
 
     should_sync = vault_cfg.auto_sync if do_sync is None else do_sync

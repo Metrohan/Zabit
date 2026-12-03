@@ -29,28 +29,28 @@ WHISPER_PROFILES: dict[str, WhisperProfile] = {
         model="small",
         device="cpu",
         compute_type="int8",
-        description="GPU'suz makineler (ör. i5-12500): hızlı, ~500 MB RAM",
+        description="CPU-only laptops (e.g. Intel i5-12500): fast, ~500 MB RAM",
     ),
     "cpu-balanced": WhisperProfile(
         name="cpu-balanced",
         model="medium",
         device="cpu",
         compute_type="int8",
-        description="Güçlü CPU (GPU'suz): daha yüksek Türkçe doğruluğu, ~1.5 GB RAM",
+        description="Fast CPU (no GPU): higher accuracy, ~1.5 GB RAM",
     ),
     "gpu-fast": WhisperProfile(
         name="gpu-fast",
         model="large-v3-turbo",
         device="cuda",
         compute_type="float16",
-        description="NVIDIA GPU (ör. RTX 3060 Ti 8 GB): çok hızlı + yüksek Türkçe kalitesi, ~3 GB VRAM",
+        description="NVIDIA GPU (e.g. RTX 3060 Ti 8 GB): very fast + high accuracy, ~3 GB VRAM",
     ),
     "gpu-max": WhisperProfile(
         name="gpu-max",
         model="large-v3",
         device="cuda",
         compute_type="float16",
-        description="8+ GB VRAM NVIDIA GPU: en yüksek doğruluk, ~4.5 GB VRAM",
+        description="8+ GB VRAM NVIDIA GPU: maximum accuracy, ~4.5 GB VRAM",
     ),
 }
 
@@ -87,6 +87,7 @@ class GeneralConfig:
 class VaultConfig:
     path: Path = field(default_factory=lambda: Path.home() / "Documents" / "Notes")
     projects_dir: str = "Projects"
+    meetings_subdir: str = "Meetings"
     inbox_dir: str = "Inbox"
     approval_queue: str = "Pending-Tasks.md"
     auto_sync: bool = True
@@ -98,6 +99,7 @@ class RecorderConfig:
     obs_host: str = "127.0.0.1"
     obs_port: int = 4455
     obs_password: str = ""
+    retention_days: int = 14  # 0 = keep recordings forever
 
 
 @dataclass(slots=True)
@@ -235,6 +237,7 @@ class AppConfig:
             "vault": {
                 "path": str(self.vault.path),
                 "projects_dir": self.vault.projects_dir,
+                "meetings_subdir": self.vault.meetings_subdir,
                 "inbox_dir": self.vault.inbox_dir,
                 "approval_queue": self.vault.approval_queue,
                 "auto_sync": self.vault.auto_sync,
@@ -244,6 +247,7 @@ class AppConfig:
                 "obs_host": self.recorder.obs_host,
                 "obs_port": self.recorder.obs_port,
                 "obs_password": self.recorder.obs_password,
+                "retention_days": self.recorder.retention_days,
             },
             "whisper": whisper_tbl,
             "calendar": {
@@ -295,6 +299,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         vault=VaultConfig(
             path=Path(vault_raw.get("path", str(Path.home() / "Documents" / "Notes"))).expanduser(),
             projects_dir=str(vault_raw.get("projects_dir", "Projects")),
+            meetings_subdir=str(vault_raw.get("meetings_subdir", "Meetings")),
             inbox_dir=str(vault_raw.get("inbox_dir", "Inbox")),
             approval_queue=str(vault_raw.get("approval_queue", "Pending-Tasks.md")),
             auto_sync=bool(vault_raw.get("auto_sync", True)),
@@ -304,6 +309,7 @@ def load_config(path: Path | None = None) -> AppConfig:
             obs_host=str(rec_raw.get("obs_host", "127.0.0.1")),
             obs_port=int(rec_raw.get("obs_port", 4455)),
             obs_password=str(rec_raw.get("obs_password", "")),
+            retention_days=int(rec_raw.get("retention_days", 14)),
         ),
         whisper=WhisperConfig(
             backend=str(wh_raw.get("backend", "local")),

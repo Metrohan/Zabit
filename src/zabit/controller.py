@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Callable
 
 from zabit.calendar_watcher import CalendarEvent
-from zabit.config import AppConfig, ResolvedWhisper
+from zabit.config import AppConfig, ResolvedWhisper, default_data_dir
 from zabit.models import MeetingMetadata, Segment, SummaryResult
 from zabit.notifier import DesktopNotifier, Notifier
 from zabit.recorders import Recorder, create_recorder, default_recording_path
+from zabit.retention import cleanup_old_recordings
 from zabit.summarizer import summarize_with_fallback
 from zabit.transcribers import create_transcriber, format_transcript, transcribe_audio
 from zabit.vault_writer import WriteReport, list_vault_projects, write_to_vault
@@ -213,7 +214,93 @@ class PipelineController:
 
                 known_projects = list_vault_projects(self.cfg.vault)
                 summary = self._summarize_fn(transcript, metadata, known_projects)
-                report = write_to_vault(self.cfg.vault, metadata, summary, transcript)
+                report = write_to_vault(
+                    self.cfg.vault,
+                    metadata,
+                    summary,
+                    transcript,
+                    language=self.cfg.general.language,
+                )
+
+                cleanup_old_recordings(
+                    default_data_dir() / "recordings",
+                    self.cfg.recorder.retention_days,
+                )
+
+                with self._lock:
+                    self._last_report = report
+                    self._last_error = None
+                via = f" [{summary.provider_used}]" if summary.provider_used else ""
+                self.notifier.info(
+                    "Toplantı Notu Hazır",
+                    f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
+                )
+            except Exception as exc:
+                with self._lock:
+                    self._last_error = str(exc)
+                self.notifier.info("İşleme Hatası", str(exc)[:200])
+            finally:
+                with self._lock:
+                    self._set_state(PipelineState.IDLE)
+
+        if background:
+            thread = threading.Thread(target=_worker, daemon=True)
+            thread.start()
+            return thread
+
+        _worker()
+        return None
+
+    def reprocess_recording(
+        self,
+        audio_path: Path,
+        *,
+        title: str | None = None,
+        background: bool = True,
+    ) -> threading.Thread | None:
+        """Re-process an existing recording (reuses cached .transcript.txt when available)."""
+        with self._lock:
+            if self._state != PipelineState.IDLE:
+                return None
+            self._set_state(PipelineState.PROCESSING)
+
+        metadata = MeetingMetadata(
+            title=title or audio_path.stem,
+            date=date.today().isoformat(),
+        )
+
+        def _worker() -> None:
+            try:
+                transcript_cache = audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
+                if transcript_cache.exists():
+                    transcript = transcript_cache.read_text(encoding="utf-8")
+                else:
+                    resolved = self.cfg.resolve_whisper()
+                    segments = self._transcribe_fn(
+                        resolved,
+                        audio_path,
+                        self.cfg.general.language,
+                        self.cfg.general.self_name,
+                    )
+                    transcript = format_transcript(segments)
+                    if transcript.strip():
+                        try:
+                            transcript_cache.write_text(transcript, encoding="utf-8")
+                        except OSError:
+                            pass
+
+                if not transcript.strip():
+                    raise RuntimeError("Transkript boş çıktı.")
+
+                known_projects = list_vault_projects(self.cfg.vault)
+                summary = self._summarize_fn(transcript, metadata, known_projects)
+                report = write_to_vault(
+                    self.cfg.vault,
+                    metadata,
+                    summary,
+                    transcript,
+                    language=self.cfg.general.language,
+                )
 
                 with self._lock:
                     self._last_report = report

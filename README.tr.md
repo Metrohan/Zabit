@@ -2,6 +2,8 @@
 
 [English README](README.md)
 
+![Zabıt Kontrol Paneli](docs/dashboard.png)
+
 **Windows ve Linux** uyumlu, yerel öncelikli toplantı ses kaydı, donanıma göre seçilebilir Whisper transkripsiyonu, çoklu LLM özetleme (`Claude CLI` / `Codex CLI` / `Ollama` / `OpenAI-uyumlu API`) ve **Obsidian / Markdown** ikinci beyin entegrasyonu.
 
 ## Öne Çıkan Özellikler

@@ -35,22 +35,23 @@ def test_write_to_vault_matched_project_and_queue(tmp_path: Path):
         ],
     )
 
-    report = write_to_vault(vault_cfg, meta, summary, "[00:05] Alice: Sounds good.")
-    assert report.note_path == projects_dir / "acme-api" / "Toplantilar" / "2026-12-02-api-release-review.md"
+    report = write_to_vault(vault_cfg, meta, summary, "[00:05] Alice: Sounds good.", language="en")
+    assert report.note_path == projects_dir / "acme-api" / "Meetings" / "2026-12-02-api-release-review.md"
     assert report.note_path.exists()
     content = report.note_path.read_text(encoding="utf-8")
     assert "project: acme-api" in content
-    assert "<summary>Ham Transkript</summary>" in content
+    assert "<summary>Raw Transcript</summary>" in content
     assert "[00:05] Alice: Sounds good." in content
 
     assert report.queue_path == tmp_path / "Pending-Tasks.md"
     assert report.tasks_added == 1
     queue_text = report.queue_path.read_text(encoding="utf-8")
-    assert "- [ ] Confirm migration window with Bob | deadline: 2026-12-04 | Schedule maintenance slot (Kaynak: [[2026-12-02-api-release-review]])" in queue_text
+    assert "- [ ] Confirm migration window with Bob | deadline: 2026-12-04 | Schedule maintenance slot (Source: [[2026-12-02-api-release-review]])" in queue_text
 
     # Collision check: second write with same title creates -2 suffix
-    report2 = write_to_vault(vault_cfg, meta, summary, "[00:01] Alice: Again.")
+    report2 = write_to_vault(vault_cfg, meta, summary, "[00:01] Alice: Again.", language="tr")
     assert report2.note_path.name == "2026-12-02-api-release-review-2.md"
+    assert "<summary>Ham Transkript</summary>" in report2.note_path.read_text(encoding="utf-8")
 
 
 def test_write_to_vault_unknown_project_goes_to_inbox(tmp_path: Path):
