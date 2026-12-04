@@ -96,10 +96,14 @@ class VaultConfig:
 @dataclass(slots=True)
 class RecorderConfig:
     backend: str = "native"  # "native" | "obs"
+    mic_device: str = ""  # empty = OS default
+    monitor_device: str = ""  # empty = OS default sink monitor / loopback
     obs_host: str = "127.0.0.1"
     obs_port: int = 4455
     obs_password: str = ""
     retention_days: int = 14  # 0 = keep recordings forever
+    auto_detect_calls: bool = True
+    call_detect_seconds: int = 5
 
 
 @dataclass(slots=True)
@@ -244,10 +248,14 @@ class AppConfig:
             },
             "recorder": {
                 "backend": self.recorder.backend,
+                "mic_device": self.recorder.mic_device,
+                "monitor_device": self.recorder.monitor_device,
                 "obs_host": self.recorder.obs_host,
                 "obs_port": self.recorder.obs_port,
                 "obs_password": self.recorder.obs_password,
                 "retention_days": self.recorder.retention_days,
+                "auto_detect_calls": self.recorder.auto_detect_calls,
+                "call_detect_seconds": self.recorder.call_detect_seconds,
             },
             "whisper": whisper_tbl,
             "calendar": {
@@ -306,10 +314,14 @@ def load_config(path: Path | None = None) -> AppConfig:
         ),
         recorder=RecorderConfig(
             backend=str(rec_raw.get("backend", "native")),
+            mic_device=str(rec_raw.get("mic_device", "")),
+            monitor_device=str(rec_raw.get("monitor_device", "")),
             obs_host=str(rec_raw.get("obs_host", "127.0.0.1")),
             obs_port=int(rec_raw.get("obs_port", 4455)),
             obs_password=str(rec_raw.get("obs_password", "")),
             retention_days=int(rec_raw.get("retention_days", 14)),
+            auto_detect_calls=bool(rec_raw.get("auto_detect_calls", True)),
+            call_detect_seconds=max(2, int(rec_raw.get("call_detect_seconds", 5))),
         ),
         whisper=WhisperConfig(
             backend=str(wh_raw.get("backend", "local")),

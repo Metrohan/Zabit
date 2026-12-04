@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zabit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first, cross-platform (Windows & Linux) meeting audio recorder, hardware-aware Whisper transcriber, and multi-LLM Markdown/Obsidian summarizer."
 readme = "README.md"
 license = { text = "MIT" }

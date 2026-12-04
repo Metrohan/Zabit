@@ -133,10 +133,9 @@ class LinuxPipeWireRecorder:
         target = output_path or default_recording_path(ext=".wav")
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        if self._explicit_mic is None and self._explicit_monitor is None:
-            mic, monitor = detect_linux_audio_sources()
-        else:
-            mic, monitor = self._explicit_mic, self._explicit_monitor
+        auto_mic, auto_monitor = detect_linux_audio_sources()
+        mic = self._explicit_mic or auto_mic
+        monitor = self._explicit_monitor or auto_monitor
 
         cmd, channels = build_ffmpeg_command(
             target,

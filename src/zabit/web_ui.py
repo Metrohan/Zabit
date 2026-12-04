@@ -11,8 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from zabit.audio_devices import list_audio_devices, measure_audio_level
 from zabit.calendar_watcher import authenticate_google_calendar
-from zabit.config import WHISPER_PROFILES, default_config_path, default_data_dir, save_config
+from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import detect_hardware
 from zabit.retention import AUDIO_EXTENSIONS
@@ -67,7 +68,11 @@ class WebUIServer:
         last_rep = self.controller.last_report
         return {
             "state": self.controller.state.value,
+            "processing_stage": self.controller.processing_stage,
+            "live_notes": self.controller.live_notes,
             "last_error": self.controller.last_error,
+            "last_summary_markdown": self.controller.last_summary_markdown,
+            "last_share_text": self.controller.last_share_text,
             "last_report": (
                 {
                     "note_path": str(last_rep.note_path),
@@ -124,10 +129,14 @@ class WebUIServer:
                 },
                 "recorder": {
                     "backend": cfg.recorder.backend,
+                    "mic_device": cfg.recorder.mic_device,
+                    "monitor_device": cfg.recorder.monitor_device,
                     "obs_host": cfg.recorder.obs_host,
                     "obs_port": cfg.recorder.obs_port,
                     "has_obs_password": bool(cfg.recorder.obs_password),
                     "retention_days": cfg.recorder.retention_days,
+                    "auto_detect_calls": cfg.recorder.auto_detect_calls,
+                    "call_detect_seconds": cfg.recorder.call_detect_seconds,
                 },
                 "whisper": {
                     "backend": cfg.whisper.backend,
@@ -191,6 +200,14 @@ class WebUIServer:
             cfg.recorder.obs_password = str(rec["obs_password"])
         if "retention_days" in rec:
             cfg.recorder.retention_days = max(0, int(rec["retention_days"]))
+        if "mic_device" in rec:
+            cfg.recorder.mic_device = str(rec["mic_device"] or "").strip()
+        if "monitor_device" in rec:
+            cfg.recorder.monitor_device = str(rec["monitor_device"] or "").strip()
+        if "auto_detect_calls" in rec:
+            cfg.recorder.auto_detect_calls = bool(rec["auto_detect_calls"])
+        if "call_detect_seconds" in rec:
+            cfg.recorder.call_detect_seconds = max(2, int(rec["call_detect_seconds"]))
 
         wh = body.get("whisper") or {}
         if "backend" in wh:
@@ -406,6 +423,10 @@ class WebUIServer:
                     self._send_json(HTTPStatus.OK, {"recordings": server_ref.list_recordings()})
                     return
 
+                if self.path == "/api/audio/devices":
+                    self._send_json(HTTPStatus.OK, list_audio_devices())
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Bulunamadı."})
 
             def do_POST(self) -> None:
@@ -442,6 +463,28 @@ class WebUIServer:
                         server_ref.controller.stop_and_process(background=True)
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
+                    if self.path == "/api/recording/toggle":
+                        st = server_ref.controller.state
+                        if st == PipelineState.IDLE:
+                            title = str(body.get("title", "")).strip() or None
+                            server_ref.controller.start_recording(title=title)
+                            self._send_json(HTTPStatus.OK, {"action": "started"})
+                            return
+                        if st == PipelineState.RECORDING:
+                            server_ref.controller.stop_and_process(background=True)
+                            self._send_json(HTTPStatus.OK, {"action": "stopped"})
+                            return
+                        self._send_json(HTTPStatus.CONFLICT, {"error": "İşleme devam ediyor."})
+                        return
+                    if self.path == "/api/notes":
+                        server_ref.controller.set_live_notes(str(body.get("notes", "")))
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/audio/test":
+                        source_id = str(body.get("source_id", "")).strip() or None
+                        metrics = measure_audio_level(source_id, duration=2.0)
+                        self._send_json(HTTPStatus.OK, metrics)
+                        return
                     if self.path == "/api/recordings/reprocess":
                         if server_ref.controller.state != PipelineState.IDLE:
                             self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt veya işleme zaten aktif."})
@@ -459,6 +502,9 @@ class WebUIServer:
 
         return _Handler
 
+    def _runtime_file(self) -> Path:
+        return self.config_path.parent / "runtime.json"
+
     def start(self) -> str:
         """Start the HTTP server on a background daemon thread and return its URL."""
         if self._httpd is not None:
@@ -466,6 +512,16 @@ class WebUIServer:
         self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
+        try:
+            rt = self._runtime_file()
+            rt.parent.mkdir(parents=True, exist_ok=True)
+            rt.write_text(
+                json.dumps({"url": self.url.rstrip("/"), "csrf": self.csrf_token}),
+                encoding="utf-8",
+            )
+            os.chmod(rt, 0o600)
+        except OSError:
+            pass
         return self.url
 
     def stop(self) -> None:
@@ -476,3 +532,9 @@ class WebUIServer:
         if self._thread is not None:
             self._thread.join(timeout=3.0)
             self._thread = None
+        try:
+            rt = self._runtime_file()
+            if rt.exists():
+                rt.unlink()
+        except OSError:
+            pass

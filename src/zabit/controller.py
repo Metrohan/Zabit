@@ -47,10 +47,14 @@ class PipelineController:
 
         self._lock = threading.Lock()
         self._state = PipelineState.IDLE
+        self._processing_stage = ""  # "" | "transcribing" | "summarizing" | "writing"
         self._recorder: Recorder | None = None
         self._active_event: CalendarEvent | None = None
         self._active_metadata: MeetingMetadata | None = None
+        self._live_notes = ""
         self._last_report: WriteReport | None = None
+        self._last_summary_markdown = ""
+        self._last_meeting_title = ""
         self._last_error: str | None = None
         self._end_prompted = False
 
@@ -58,6 +62,43 @@ class PipelineController:
     def state(self) -> PipelineState:
         with self._lock:
             return self._state
+
+    @property
+    def processing_stage(self) -> str:
+        with self._lock:
+            return self._processing_stage
+
+    @property
+    def live_notes(self) -> str:
+        with self._lock:
+            return self._live_notes
+
+    def set_live_notes(self, text: str) -> None:
+        with self._lock:
+            self._live_notes = text
+
+    @property
+    def last_summary_markdown(self) -> str:
+        with self._lock:
+            return self._last_summary_markdown
+
+    @property
+    def last_share_text(self) -> str:
+        """Plain WhatsApp/Slack-ready summary text without frontmatter or raw transcript."""
+        with self._lock:
+            md = self._last_summary_markdown.strip()
+            title = self._last_meeting_title.strip()
+        if not md:
+            return ""
+        clean = md.replace("## ", "*").replace("### ", "• ")
+        # Close bold headings nicely for WhatsApp/Slack
+        lines: list[str] = [f"*{title}*", ""] if title else []
+        for line in clean.splitlines():
+            if line.startswith("*") and not line.endswith("*"):
+                lines.append(f"{line}*")
+            else:
+                lines.append(line)
+        return "\n".join(lines).strip()
 
     @property
     def active_event(self) -> CalendarEvent | None:
@@ -155,6 +196,8 @@ class PipelineController:
             )
             self._end_prompted = False
             self._last_error = None
+            self._live_notes = ""
+            self._processing_stage = ""
             self._set_state(PipelineState.RECORDING)
 
         self.notifier.info("Kayıt Başladı", f"{meeting_title} ({session.backend})")
@@ -186,9 +229,11 @@ class PipelineController:
                 title="Toplantı",
                 date=date.today().isoformat(),
             )
+            metadata.user_notes = self._live_notes.strip()
             self._recorder = None
             self._active_event = None
             self._active_metadata = None
+            self._processing_stage = "transcribing"
             self._set_state(PipelineState.PROCESSING)
 
         def _worker() -> None:
@@ -212,8 +257,13 @@ class PipelineController:
                 except OSError:
                     pass
 
+                with self._lock:
+                    self._processing_stage = "summarizing"
                 known_projects = list_vault_projects(self.cfg.vault)
                 summary = self._summarize_fn(transcript, metadata, known_projects)
+
+                with self._lock:
+                    self._processing_stage = "writing"
                 report = write_to_vault(
                     self.cfg.vault,
                     metadata,
@@ -229,6 +279,8 @@ class PipelineController:
 
                 with self._lock:
                     self._last_report = report
+                    self._last_summary_markdown = summary.summary_markdown
+                    self._last_meeting_title = f"{metadata.title} ({metadata.date})"
                     self._last_error = None
                 via = f" [{summary.provider_used}]" if summary.provider_used else ""
                 self.notifier.info(
@@ -241,6 +293,8 @@ class PipelineController:
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
                 with self._lock:
+                    self._processing_stage = ""
+                    self._live_notes = ""
                     self._set_state(PipelineState.IDLE)
 
         if background:
@@ -304,6 +358,8 @@ class PipelineController:
 
                 with self._lock:
                     self._last_report = report
+                    self._last_summary_markdown = summary.summary_markdown
+                    self._last_meeting_title = f"{metadata.title} ({metadata.date})"
                     self._last_error = None
                 via = f" [{summary.provider_used}]" if summary.provider_used else ""
                 self.notifier.info(

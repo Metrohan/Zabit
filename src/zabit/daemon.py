@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from zabit.calendar_watcher import GoogleCalendarWatcher, find_due_events
+from zabit.call_detector import CallDetector, detect_active_call_apps
 from zabit.config import AppConfig
 from zabit.controller import PipelineController, PipelineState
 from zabit.tray_ui import run_tray
@@ -14,7 +15,7 @@ from zabit.web_ui import WebUIServer
 
 
 class MeetingDaemon:
-    """Polls Google Calendar on a background thread and prompts user before recording."""
+    """Polls Google Calendar & spontaneous mic calls, prompting user before recording."""
 
     def __init__(
         self,
@@ -31,6 +32,8 @@ class MeetingDaemon:
         self._stop_event = threading.Event()
         self._notified_ids: set[str] = set()
         self._poll_thread: threading.Thread | None = None
+        self._call_thread: threading.Thread | None = None
+        self._call_detector = CallDetector(sustained_seconds=float(cfg.recorder.call_detect_seconds))
         self._web_ui: WebUIServer | None = None
 
     def poll_once(self, *, now: datetime | None = None) -> int:
@@ -76,10 +79,37 @@ class MeetingDaemon:
                 print(f"[zabit] Takvim kontrol hatası: {exc}")
             self._stop_event.wait(interval)
 
+    def _call_watch_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                if self.cfg.recorder.auto_detect_calls:
+                    apps = detect_active_call_apps()
+                    signal = self._call_detector.update(apps)
+                    if signal.ended_app and self.controller.state == PipelineState.RECORDING:
+                        self.controller.notifier.info(
+                            "Çağrı Bitti Görünüyor",
+                            f"{signal.ended_app} mikrofonu kapattı. Kaydı durdurup özetleyebilirsin.",
+                        )
+                    elif signal.started_app and self.controller.state == PipelineState.IDLE:
+                        approved = self.controller.notifier.prompt_start_recording(
+                            f"Aktif Çağrı ({signal.started_app})",
+                            "şimdi",
+                        )
+                        if approved:
+                            if self.controller.start_recording(title=f"Call ({signal.started_app})"):
+                                self._call_detector.mark_recording_call(signal.started_app)
+            except Exception as exc:
+                print(f"[zabit] Çağrı algılama hatası: {exc}")
+            self._stop_event.wait(3.0)
+
     def start_background_poller(self) -> None:
         self._stop_event.clear()
-        self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
-        self._poll_thread.start()
+        if self.cfg.calendar.enabled:
+            self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
+            self._poll_thread.start()
+        if self.cfg.recorder.auto_detect_calls:
+            self._call_thread = threading.Thread(target=self._call_watch_loop, daemon=True)
+            self._call_thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -88,6 +118,8 @@ class MeetingDaemon:
             self._web_ui = None
         if self._poll_thread is not None:
             self._poll_thread.join(timeout=3.0)
+        if self._call_thread is not None:
+            self._call_thread.join(timeout=3.0)
 
     def run(self, *, with_tray: bool = True, with_ui: bool = True, ui_port: int = 8765) -> None:
         """Run the daemon with optional local Web UI and system tray icon."""
@@ -101,7 +133,7 @@ class MeetingDaemon:
             panel_url = self._web_ui.start()
             print(f"[zabit] Kontrol paneli: {panel_url}")
 
-        if self.cfg.calendar.enabled:
+        if self.cfg.calendar.enabled or self.cfg.recorder.auto_detect_calls:
             self.start_background_poller()
 
         if with_tray:

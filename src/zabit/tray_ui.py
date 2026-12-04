@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
-import webbrowser
 from typing import Callable
 
 from zabit.config import WHISPER_PROFILES
 from zabit.controller import PipelineController, PipelineState
+from zabit.desktop_app import open_app_window
 
 _STATE_COLORS = {
     PipelineState.IDLE: "#64748b",        # slate gray
@@ -85,7 +85,7 @@ def run_tray(
 
     def _open_panel(_icon, _item) -> None:
         if panel_url:
-            webbrowser.open(panel_url)
+            open_app_window(panel_url)
 
     def _open_last_note(_icon, _item) -> None:
         rep = controller.last_report

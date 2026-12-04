@@ -381,6 +381,81 @@ HTML_TEMPLATE = """<!doctype html>
       color: #4ade80;
       font-weight: 600;
     }
+    .stage-bar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      background: rgba(245, 158, 11, 0.10);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: var(--radius);
+      font-size: 13px;
+      flex-wrap: wrap;
+    }
+    .stage-step {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .stage-step.active {
+      background: var(--warn);
+      color: #1c1917;
+    }
+    .stage-step.done {
+      background: rgba(34, 197, 94, 0.2);
+      color: #4ade80;
+    }
+    textarea.live-notes {
+      width: 100%;
+      min-height: 92px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 13px;
+      resize: vertical;
+      outline: none;
+    }
+    textarea.live-notes:focus { border-color: var(--accent); }
+    .meter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .meter-track {
+      flex: 1;
+      height: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #22c55e, #38bdf8);
+      transition: width 0.25s;
+    }
+    pre.summary-preview {
+      margin: 0;
+      white-space: pre-wrap;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.55;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      max-height: 320px;
+      overflow-y: auto;
+    }
   </style>
 </head>
 <body>
@@ -401,6 +476,24 @@ HTML_TEMPLATE = """<!doctype html>
         <button id="btnStop" class="btn btn-danger hidden" onclick="stopRecording()">Stop &amp; Process</button>
       </div>
     </header>
+
+    <!-- LIVE PROCESSING STAGE BAR -->
+    <div id="stageBar" class="stage-bar hidden">
+      <strong data-i18n="stageHeading">Pipeline:</strong>
+      <span id="stageTranscribing" class="stage-step" data-i18n="stage1">1/3 Transcribing (Whisper)</span>
+      <span id="stageSummarizing" class="stage-step" data-i18n="stage2">2/3 Summarizing (LLM)</span>
+      <span id="stageWriting" class="stage-step" data-i18n="stage3">3/3 Saving to Vault</span>
+    </div>
+
+    <!-- LIVE MEETING NOTES (GRANOLA STYLE) -->
+    <section id="liveNotesCard" class="card hidden" style="margin-bottom: 18px; border-color: rgba(239, 68, 68, 0.45);">
+      <h2>
+        <span data-i18n="liveNotesTitle">Live Meeting Notes (prioritized by AI)</span>
+        <span id="notesSavedHint" class="hint"></span>
+      </h2>
+      <p class="sub" data-i18n="liveNotesSub">Jot quick bullets while recording — the summarizer will weave these into your summary and action items.</p>
+      <textarea id="liveNotesInput" class="live-notes" oninput="scheduleNotesSync()" placeholder="- Key decision...&#10;- Deadline Friday..."></textarea>
+    </section>
 
     <div class="grid">
       <!-- WHISPER CARD -->
@@ -552,7 +645,26 @@ HTML_TEMPLATE = """<!doctype html>
           </label>
         </div>
 
+        <div id="nativeAudioRow" class="row">
+          <label class="field"><span data-i18n="lblMicDevice">Microphone Device</span>
+            <select id="micDevice"><option value="">OS Default</option></select>
+          </label>
+          <label class="field"><span data-i18n="lblMonDevice">System Audio Monitor</span>
+            <select id="monitorDevice"><option value="">OS Default</option></select>
+          </label>
+          <div class="field" style="justify-content: flex-end;">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button type="button" id="btnTestAudio" class="btn btn-sm" onclick="testAudioLevel()" data-i18n="btnTestAudio">Test Mic (2s)</button>
+              <span id="audioTestLabel" class="hint">—</span>
+            </div>
+            <div class="meter-wrap">
+              <div class="meter-track"><div id="audioMeterFill" class="meter-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
         <div class="checks">
+          <label><input type="checkbox" id="autoDetectCalls" checked /> <span data-i18n="chkAutoDetectCalls">Auto-detect spontaneous calls (Zoom, Meet, Teams, Discord mic activity)</span></label>
           <label><input type="checkbox" id="autoSync" checked /> <span data-i18n="chkAutoSync">Auto-run <code>beyin.py sync</code> if present in vault</span></label>
         </div>
 
@@ -584,6 +696,16 @@ HTML_TEMPLATE = """<!doctype html>
           <span id="lastReportInfo" class="hint"></span>
           <button class="btn btn-primary" onclick="saveSettings()" data-i18n="btnSave">Save Settings</button>
         </div>
+      </section>
+
+      <!-- LAST MEETING SUMMARY PREVIEW & COPY -->
+      <section id="summaryPreviewCard" class="card hidden">
+        <h2>
+          <span data-i18n="previewTitle">Last Meeting Summary</span>
+          <button class="btn btn-sm btn-primary" onclick="copyShareText()" data-i18n="btnCopyTeam">Copy for Team (WhatsApp / Slack)</button>
+        </h2>
+        <p id="previewPath" class="sub"></p>
+        <pre id="summaryPreviewBody" class="summary-preview"></pre>
       </section>
 
       <!-- RECORDINGS HISTORY CARD -->
@@ -677,6 +799,19 @@ HTML_TEMPLATE = """<!doctype html>
         toastRecStarted: "Recording started.",
         toastRecStopped: "Recording stopped — transcribing and summarizing...",
         toastReprocess: "Re-processing started...",
+        toastCopied: "Team summary copied to clipboard.",
+        stageHeading: "Pipeline:",
+        stage1: "1/3 Transcribing (Whisper)",
+        stage2: "2/3 Summarizing (LLM)",
+        stage3: "3/3 Saving to Vault",
+        liveNotesTitle: "Live Meeting Notes (prioritized by AI)",
+        liveNotesSub: "Jot quick bullets while recording — the summarizer will weave these into your summary and action items.",
+        lblMicDevice: "Microphone Device",
+        lblMonDevice: "System Audio Monitor",
+        btnTestAudio: "Test Mic (2s)",
+        chkAutoDetectCalls: "Auto-detect spontaneous calls (Zoom, Meet, Teams, Discord mic activity)",
+        previewTitle: "Last Meeting Summary",
+        btnCopyTeam: "Copy for Team (WhatsApp / Slack)",
       },
       tr: {
         titlePlaceholder: "Toplantı başlığı (isteğe bağlı)",
@@ -744,6 +879,19 @@ HTML_TEMPLATE = """<!doctype html>
         toastRecStarted: "Kayıt başladı.",
         toastRecStopped: "Kayıt durduruldu, Whisper ve özetleyici işliyor...",
         toastReprocess: "Yeniden işleme başlatıldı...",
+        toastCopied: "Ekip özeti panoya kopyalandı.",
+        stageHeading: "Aşama:",
+        stage1: "1/3 Transkripsiyon (Whisper)",
+        stage2: "2/3 Özetleniyor (LLM)",
+        stage3: "3/3 Kasaya Yazılıyor",
+        liveNotesTitle: "Canlı Toplantı Notları (AI önceliklendirir)",
+        liveNotesSub: "Kayıt sürerken kısa maddeler düşebilirsin — özetleyici bunları transkriptle harmanlar.",
+        lblMicDevice: "Mikrofon Cihazı",
+        lblMonDevice: "Sistem Ses Monitörü",
+        btnTestAudio: "Mikrofon Testi (2 sn)",
+        chkAutoDetectCalls: "Spontane çağrıları otomatik algıla (Meet, Zoom, Teams, Discord mikrofonu)",
+        previewTitle: "Son Toplantı Özeti",
+        btnCopyTeam: "Ekibe Kopyala (WhatsApp / Slack)",
       },
     };
 
@@ -812,6 +960,70 @@ HTML_TEMPLATE = """<!doctype html>
     function toggleObsFields() {
       const isObs = document.getElementById("recorderBackend").value === "obs";
       document.getElementById("obsRow").classList.toggle("hidden", !isObs);
+      document.getElementById("nativeAudioRow").classList.toggle("hidden", isObs);
+    }
+
+    let notesTimer = null;
+    function scheduleNotesSync() {
+      if (notesTimer) clearTimeout(notesTimer);
+      notesTimer = setTimeout(async () => {
+        try {
+          const val = document.getElementById("liveNotesInput").value;
+          await apiPost("/api/notes", { notes: val });
+          document.getElementById("notesSavedHint").textContent = uiLang === "tr" ? "Kaydedildi ✓" : "Saved ✓";
+        } catch (e) {
+          console.error(e);
+        }
+      }, 450);
+    }
+
+    async function loadAudioDevices(selectedMic, selectedMon) {
+      try {
+        const resp = await fetch("/api/audio/devices");
+        const data = await resp.json();
+        const micSel = document.getElementById("micDevice");
+        const monSel = document.getElementById("monitorDevice");
+        const defLabel = uiLang === "tr" ? "Sistem Varsayılanı" : "OS Default";
+        micSel.innerHTML = `<option value="">${defLabel}</option>` +
+          (data.microphones || []).map(d => `<option value="${d.id}">${d.label}${d.is_default ? " ★" : ""}</option>`).join("");
+        monSel.innerHTML = `<option value="">${defLabel}</option>` +
+          (data.monitors || []).map(d => `<option value="${d.id}">${d.label}${d.is_default ? " ★" : ""}</option>`).join("");
+        if (selectedMic) micSel.value = selectedMic;
+        if (selectedMon) monSel.value = selectedMon;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function testAudioLevel() {
+      const btn = document.getElementById("btnTestAudio");
+      const lbl = document.getElementById("audioTestLabel");
+      const fill = document.getElementById("audioMeterFill");
+      btn.disabled = true;
+      lbl.textContent = uiLang === "tr" ? "Dinleniyor (2 sn)..." : "Listening (2s)...";
+      try {
+        const sourceId = document.getElementById("micDevice").value;
+        const res = await apiPost("/api/audio/test", { source_id: sourceId });
+        fill.style.width = (res.level_pct || 0) + "%";
+        lbl.textContent = res.has_signal
+          ? `OK (${res.max_db} dB)`
+          : (uiLang === "tr" ? `Sessiz (${res.max_db} dB)` : `Quiet (${res.max_db} dB)`);
+      } catch (err) {
+        lbl.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function copyShareText() {
+      const text = (currentState && (currentState.last_share_text || currentState.last_summary_markdown)) || "";
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(t("toastCopied"));
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
     }
 
     function applyApiPreset(kind) {
@@ -877,6 +1089,31 @@ HTML_TEMPLATE = """<!doctype html>
 
       document.getElementById("btnStart").classList.toggle("hidden", data.state !== "idle");
       document.getElementById("btnStop").classList.toggle("hidden", data.state !== "recording");
+      document.getElementById("liveNotesCard").classList.toggle("hidden", data.state !== "recording");
+
+      // Processing stage progress bar
+      const stageBar = document.getElementById("stageBar");
+      stageBar.classList.toggle("hidden", data.state !== "processing");
+      if (data.state === "processing") {
+        const st = data.processing_stage || "transcribing";
+        const order = ["transcribing", "summarizing", "writing"];
+        const curIdx = Math.max(0, order.indexOf(st));
+        ["stageTranscribing", "stageSummarizing", "stageWriting"].forEach((id, idx) => {
+          const el = document.getElementById(id);
+          el.classList.toggle("done", idx < curIdx);
+          el.classList.toggle("active", idx === curIdx);
+        });
+      }
+
+      // Last summary preview card
+      const prevCard = document.getElementById("summaryPreviewCard");
+      if (data.last_summary_markdown) {
+        prevCard.classList.remove("hidden");
+        document.getElementById("summaryPreviewBody").textContent = data.last_summary_markdown;
+        document.getElementById("previewPath").textContent = data.last_report ? data.last_report.note_path : "";
+      } else {
+        prevCard.classList.add("hidden");
+      }
 
       const hw = data.hardware;
       const gpuText = hw.gpu ? `${hw.gpu.name} (${hw.gpu.vram_mb} MB VRAM)` : t("hwNoGpu");
@@ -956,6 +1193,8 @@ HTML_TEMPLATE = """<!doctype html>
         document.getElementById("obsHost").value = c.recorder.obs_host;
         document.getElementById("obsPort").value = c.recorder.obs_port;
         document.getElementById("retentionDays").value = c.recorder.retention_days ?? 14;
+        document.getElementById("autoDetectCalls").checked = c.recorder.auto_detect_calls !== false;
+        loadAudioDevices(c.recorder.mic_device, c.recorder.monitor_device);
         toggleObsFields();
 
         document.getElementById("selfName").value = c.general.self_name;
@@ -1039,10 +1278,13 @@ HTML_TEMPLATE = """<!doctype html>
         },
         recorder: {
           backend: document.getElementById("recorderBackend").value,
+          mic_device: document.getElementById("micDevice").value,
+          monitor_device: document.getElementById("monitorDevice").value,
           obs_host: document.getElementById("obsHost").value.trim() || "127.0.0.1",
           obs_port: parseInt(document.getElementById("obsPort").value, 10) || 4455,
           obs_password: document.getElementById("obsPassword").value,
           retention_days: parseInt(document.getElementById("retentionDays").value, 10) || 0,
+          auto_detect_calls: document.getElementById("autoDetectCalls").checked,
         },
         whisper: {
           backend: selectedWhisperBackend,

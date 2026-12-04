@@ -23,7 +23,10 @@ def create_recorder(cfg: RecorderConfig, *, os_name: str | None = None) -> Recor
     if backend == "native":
         target_os = (os_name or platform.system()).lower()
         if target_os == "linux":
-            return LinuxPipeWireRecorder()
+            return LinuxPipeWireRecorder(
+                mic_source=cfg.mic_device or None,
+                monitor_source=cfg.monitor_device or None,
+            )
         if target_os == "windows":
             return WindowsWASAPIRecorder()
         raise RuntimeError(

@@ -17,12 +17,13 @@ class Segment:
 
 @dataclass(slots=True)
 class MeetingMetadata:
-    """Context about the meeting (from Google Calendar or CLI flags)."""
+    """Context about the meeting (from Google Calendar, CLI flags, or live notes)."""
 
     title: str
     date: str  # YYYY-MM-DD
     attendees: list[str] = field(default_factory=list)
     description: str = ""
+    user_notes: str = ""
 
 
 @dataclass(slots=True)

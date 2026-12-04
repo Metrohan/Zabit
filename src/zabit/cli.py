@@ -20,6 +20,7 @@ from zabit.config import (
 )
 from zabit.controller import PipelineController
 from zabit.daemon import MeetingDaemon
+from zabit.desktop_app import open_app_window, toggle_running_daemon
 from zabit.hardware import detect_hardware
 from zabit.models import MeetingMetadata
 from zabit.recorders import create_recorder, default_recording_path
@@ -280,12 +281,20 @@ def _cmd_ui(args: argparse.Namespace) -> int:
     url = server.start()
     print(f"Kontrol paneli hazır: {url} (çıkmak için Ctrl+C)")
     if not args.no_browser:
-        webbrowser.open(url)
+        mode = open_app_window(url, force_browser_tab=bool(args.browser_tab))
+        print(f"Pencere açıldı: {mode}")
     try:
         while True:
             time.sleep(1.0)
     except KeyboardInterrupt:
         server.stop()
+    return 0
+
+
+def _cmd_toggle(args: argparse.Namespace) -> int:
+    cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
+    action = toggle_running_daemon(cfg_path.parent, title=args.title)
+    print(f"zabit toggle: {action}")
     return 0
 
 
@@ -376,10 +385,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_dae.set_defaults(func=_cmd_daemon)
 
-    p_ui = sub.add_parser("ui", help="Yerel web kontrol panelini aç (Google giriş + Whisper ayarları)")
+    p_ui = sub.add_parser("ui", help="Yerel web kontrol panelini aç (varsayılan: native --app penceresi)")
     p_ui.add_argument("--port", type=int, default=8765, help="Yerel port (varsayılan: 8765)")
-    p_ui.add_argument("--no-browser", action="store_true", help="Tarayıcıyı otomatik açma")
+    p_ui.add_argument("--no-browser", action="store_true", help="Pencereyi otomatik açma")
+    p_ui.add_argument("--browser-tab", action="store_true", help="Native --app penceresi yerine tarayıcı sekmesinde aç")
     p_ui.set_defaults(func=_cmd_ui)
+
+    p_tog = sub.add_parser("toggle", help="Çalışan zabit daemon/ui kaydını başlat/durdur (global kısayol için)")
+    p_tog.add_argument("--title", help="Başlatılırsa toplantı başlığı")
+    p_tog.set_defaults(func=_cmd_toggle)
 
     return parser
 
