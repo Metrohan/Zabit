@@ -14,6 +14,10 @@
 
 ---
 
+## Try it with a 90-second meeting
+
+Follow [the Linux CPU demo](docs/demo/README.md) to turn [example audio](docs/demo/field-notes-meeting.mp3) into [a transcript](docs/demo/field-notes-transcript.txt) and [an Obsidian meeting note](docs/demo/2026-12-08-field-notes-preview-check-in.md). The meeting and its voices are synthetic.
+
 ## Why Zabıt?
 
 | Feature | Zabıt (Open Source) | Cloud Meeting Bots (Otter, Fireflies, etc.) |

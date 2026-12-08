@@ -6,6 +6,10 @@
 
 **Windows ve Linux** uyumlu, yerel öncelikli toplantı ses kaydı, donanıma göre seçilebilir Whisper transkripsiyonu, çoklu LLM özetleme (`Claude CLI` / `Codex CLI` / `Ollama` / `OpenAI-uyumlu API`) ve **Obsidian / Markdown** ikinci beyin entegrasyonu.
 
+## 90 saniyelik toplantıyla dene
+
+[Linux CPU örneğinde](docs/demo/README.md) [örnek sesi](docs/demo/field-notes-meeting.mp3), [gerçek Whisper transkriptini](docs/demo/field-notes-transcript.txt) ve [Obsidian toplantı notunu](docs/demo/2026-12-08-field-notes-preview-check-in.md) görebilirsin. Toplantı kurgu, sesler sentetik.
+
 ## Öne Çıkan Özellikler
 
 - **Çift Motorlu & Çift Kanallı Ses Kaydı:**
