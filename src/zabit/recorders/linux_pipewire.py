@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from zabit.recorders.base import RecordingSession, default_recording_path
+from zabit import _proc
 
 
 def detect_linux_audio_sources() -> tuple[str | None, str | None]:
@@ -18,7 +19,7 @@ def detect_linux_audio_sources() -> tuple[str | None, str | None]:
         return ("default", None)
 
     def _run(*args: str) -> str:
-        proc = subprocess.run(
+        proc = _proc.run(
             [pactl, *args],
             capture_output=True,
             text=True,
@@ -145,7 +146,7 @@ class LinuxPipeWireRecorder:
             sample_rate=self.sample_rate,
         )
 
-        self._proc = subprocess.Popen(
+        self._proc = _proc.popen(
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,

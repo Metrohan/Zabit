@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from zabit.models import Segment
+from zabit import _proc
 
 
 def _register_cuda_dll_dirs() -> list[str]:
@@ -85,7 +86,7 @@ def load_audio_float32_16k(audio_path: Path) -> Any:
         # Fall back to path string if ffmpeg is absent
         return str(audio_path)
 
-    proc = subprocess.run(
+    proc = _proc.run(
         [
             ffmpeg,
             "-v",

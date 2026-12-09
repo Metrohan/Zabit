@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
+from zabit import _proc
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +34,7 @@ def detect_nvidia_gpu() -> GpuInfo | None:
     if not nvidia_smi:
         return None
     try:
-        proc = subprocess.run(
+        proc = _proc.run(
             [
                 nvidia_smi,
                 "--query-gpu=name,memory.total",

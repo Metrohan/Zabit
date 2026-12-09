@@ -15,6 +15,7 @@ import httpx
 
 from zabit.config import ClaudeConfig
 from zabit.models import ActionItem, MeetingMetadata, SummaryResult
+from zabit import _proc
 
 JSON_START_MARKER = "<!-- MEETING_JSON_START -->"
 JSON_END_MARKER = "<!-- MEETING_JSON_END -->"
@@ -255,7 +256,7 @@ def summarize_with_claude(
         language=language,
     )
 
-    proc = subprocess.run(
+    proc = _proc.run(
         [claude_command, "-p"],
         input=prompt,
         capture_output=True,
@@ -284,7 +285,7 @@ def summarize_with_codex(
 
     with tempfile.TemporaryDirectory(prefix="mp_codex_") as tmp:
         out_file = Path(tmp) / "last_message.md"
-        proc = subprocess.run(
+        proc = _proc.run(
             [codex_command, "exec", "--skip-git-repo-check", "-o", str(out_file), "-"],
             input=prompt,
             capture_output=True,

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from zabit import _proc
 
 _MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", re.IGNORECASE)
 _MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", re.IGNORECASE)
@@ -69,7 +70,7 @@ def list_audio_devices() -> dict[str, list[dict[str, object]]]:
             return {"microphones": [], "monitors": []}
 
         def _run(*args: str) -> str:
-            proc = subprocess.run([pactl, *args], capture_output=True, text=True, timeout=5, check=False)
+            proc = _proc.run([pactl, *args], capture_output=True, text=True, timeout=5, check=False)
             return proc.stdout.strip() if proc.returncode == 0 else ""
 
         mics, mons = parse_pactl_sources(
@@ -147,7 +148,7 @@ def measure_audio_level(source_id: str | None = None, *, duration: float = 2.0) 
         raise RuntimeError("ffmpeg bulunamadı.")
 
     target = (source_id or "").strip() or "default"
-    proc = subprocess.run(
+    proc = _proc.run(
         [
             ffmpeg,
             "-y",

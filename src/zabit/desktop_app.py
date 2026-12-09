@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from zabit.config import default_config_dir
+from zabit import _proc
 
 _LINUX_APP_BROWSERS = (
     "chromium-browser",
@@ -50,7 +51,7 @@ def open_app_window(url: str, *, force_browser_tab: bool = False) -> str:
         browser = find_app_mode_browser()
         if browser:
             try:
-                subprocess.Popen(
+                _proc.popen(
                     [browser, f"--app={url}", "--window-size=1140,860"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,

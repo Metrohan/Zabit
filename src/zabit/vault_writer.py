@@ -11,6 +11,7 @@ from pathlib import Path
 
 from zabit.config import VaultConfig
 from zabit.models import ActionItem, MeetingMetadata, SummaryResult
+from zabit import _proc
 
 _TR_MAP = str.maketrans(
     {
@@ -183,7 +184,7 @@ def run_beyin_sync(vault_path: Path) -> tuple[bool, str]:
         cmd = [sys.executable, str(beyin_script), "sync"]
 
     try:
-        proc = subprocess.run(
+        proc = _proc.run(
             cmd,
             cwd=str(vault_path),
             capture_output=True,

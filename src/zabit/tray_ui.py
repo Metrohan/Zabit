@@ -10,6 +10,7 @@ from typing import Callable
 from zabit.config import WHISPER_PROFILES
 from zabit.controller import PipelineController, PipelineState
 from zabit.desktop_app import open_app_window
+from zabit import _proc
 
 _STATE_COLORS = {
     PipelineState.IDLE: "#64748b",        # slate gray
@@ -39,9 +40,9 @@ def _open_file_in_os(path_str: str) -> None:
     if system == "windows":
         os.startfile(path_str)  # type: ignore[attr-defined]
     elif system == "darwin":
-        subprocess.Popen(["open", path_str])
+        _proc.popen(["open", path_str])
     else:
-        subprocess.Popen(["xdg-open", path_str])
+        _proc.popen(["xdg-open", path_str])
 
 
 def run_tray(
