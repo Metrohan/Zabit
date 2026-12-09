@@ -2,13 +2,65 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shutil
+import site
 import subprocess
+import sys
 import wave
 from pathlib import Path
 from typing import Any
 
 from zabit.models import Segment
+
+
+def _register_cuda_dll_dirs() -> list[str]:
+    """Make pip-installed NVIDIA CUDA libraries loadable on Windows.
+
+    The `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels place their DLLs in
+    `site-packages/nvidia/<package>/bin`, a directory Windows never searches.
+    ctranslate2 resolves those dependencies through the default DLL search
+    order, so `os.add_dll_directory` is not sufficient on its own: the
+    directories must also be on `PATH`.
+
+    Without this, a `pip install -e ".[cuda]"` install looks healthy -
+    `ctranslate2.get_cuda_device_count()` reports the GPU and `zabit doctor`
+    recommends `gpu-fast` - but the first encode fails with
+    `RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`.
+
+    Returns the directories that were registered, for diagnostics and tests.
+    No-op off Windows, where the wheels carry RPATH entries instead. The platform
+    check reads sys.platform rather than os.name because pathlib picks its
+    flavour from os.name: a test that patched os.name to exercise this branch
+    would make Path() build WindowsPath and fail on a POSIX runner.
+    """
+    if not sys.platform.startswith("win"):
+        return []
+
+    registered: list[str] = []
+    for site_dir in site.getsitepackages():
+        nvidia_root = Path(site_dir) / "nvidia"
+        if not nvidia_root.is_dir():
+            continue
+        for bin_dir in sorted(nvidia_root.glob("*/bin")):
+            entry = str(bin_dir)
+            if not bin_dir.is_dir() or entry in registered:
+                continue
+            registered.append(entry)
+            add_dll_directory = getattr(os, "add_dll_directory", None)
+            if add_dll_directory is not None:
+                with contextlib.suppress(OSError):
+                    add_dll_directory(entry)
+
+    if registered:
+        current = os.environ.get("PATH", "")
+        already = current.split(os.pathsep)
+        missing = [entry for entry in registered if entry not in already]
+        if missing:
+            os.environ["PATH"] = os.pathsep.join(missing + [current]) if current else os.pathsep.join(missing)
+
+    return registered
 
 
 def load_audio_float32_16k(audio_path: Path) -> Any:
@@ -85,6 +137,9 @@ class LocalWhisperTranscriber:
             raise RuntimeError(
                 f"faster-whisper kurulu değil. Kurmak için: {hint}"
             ) from exc
+
+        if self.device != "cpu":
+            _register_cuda_dll_dirs()
 
         self._model = WhisperModel(
             self.model_name,

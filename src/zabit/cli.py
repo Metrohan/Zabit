@@ -398,7 +398,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _force_utf8_console() -> None:
+    r"""Keep the CLI usable on consoles whose encoding cannot hold Turkish text.
+
+    Every user-facing string here is Turkish, so a console on a legacy code page
+    raises `UnicodeEncodeError` on the first `print` containing a character
+    outside it. The failure is worse than cosmetic: `zabit doctor` crashes
+    halfway through its report, and `zabit process` can finish transcribing and
+    summarizing a meeting and then die while printing the path it just wrote.
+
+    Measured on Windows 11, cp1252 console (Git Bash):
+    `UnicodeEncodeError: 'charmap' codec can't encode character '\u0131'`
+    raised from `_cmd_doctor`.
+
+    Reconfiguring the streams to UTF-8 fixes it; `errors="replace"` keeps a
+    terminal that still cannot render a glyph from taking the command down.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _force_utf8_console()
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))
