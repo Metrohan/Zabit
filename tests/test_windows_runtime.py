@@ -6,9 +6,13 @@ import os
 from zabit import cli
 from zabit.transcribers import local_whisper
 
+# Deliberately free of os.pathsep: a Windows-style "C:\\x" literal contains the POSIX
+# separator, so splitting PATH on the Linux CI leg would tear it in two.
+PRE_EXISTING_PATH = "/pre/existing"
+
 
 def test_register_cuda_dll_dirs_is_noop_off_windows(monkeypatch):
-    monkeypatch.setattr(local_whisper.os, "name", "posix")
+    monkeypatch.setattr(local_whisper.sys, "platform", "linux")
     assert local_whisper._register_cuda_dll_dirs() == []
 
 
@@ -20,9 +24,9 @@ def test_register_cuda_dll_dirs_adds_wheel_bin_dirs_to_path(tmp_path, monkeypatc
     cudnn_bin.mkdir(parents=True)
     (site_dir / "nvidia" / "no_bin_package").mkdir()
 
-    monkeypatch.setattr(local_whisper.os, "name", "nt")
+    monkeypatch.setattr(local_whisper.sys, "platform", "win32")
     monkeypatch.setattr(local_whisper.site, "getsitepackages", lambda: [str(site_dir)])
-    monkeypatch.setenv("PATH", "C:\\already\\on\\path")
+    monkeypatch.setenv("PATH", PRE_EXISTING_PATH)
 
     registered = local_whisper._register_cuda_dll_dirs()
 
@@ -30,7 +34,7 @@ def test_register_cuda_dll_dirs_adds_wheel_bin_dirs_to_path(tmp_path, monkeypatc
     entries = os.environ["PATH"].split(os.pathsep)
     assert str(cublas_bin) in entries
     assert str(cudnn_bin) in entries
-    assert "C:\\already\\on\\path" in entries, "existing PATH must be preserved"
+    assert PRE_EXISTING_PATH in entries, "existing PATH must be preserved"
 
 
 def test_register_cuda_dll_dirs_does_not_duplicate_path_entries(tmp_path, monkeypatch):
@@ -38,7 +42,7 @@ def test_register_cuda_dll_dirs_does_not_duplicate_path_entries(tmp_path, monkey
     cublas_bin = site_dir / "nvidia" / "cublas" / "bin"
     cublas_bin.mkdir(parents=True)
 
-    monkeypatch.setattr(local_whisper.os, "name", "nt")
+    monkeypatch.setattr(local_whisper.sys, "platform", "win32")
     monkeypatch.setattr(local_whisper.site, "getsitepackages", lambda: [str(site_dir)])
     monkeypatch.setenv("PATH", "")
 
@@ -50,12 +54,12 @@ def test_register_cuda_dll_dirs_does_not_duplicate_path_entries(tmp_path, monkey
 
 
 def test_register_cuda_dll_dirs_ignores_missing_nvidia_tree(tmp_path, monkeypatch):
-    monkeypatch.setattr(local_whisper.os, "name", "nt")
+    monkeypatch.setattr(local_whisper.sys, "platform", "win32")
     monkeypatch.setattr(local_whisper.site, "getsitepackages", lambda: [str(tmp_path)])
-    monkeypatch.setenv("PATH", "C:\\untouched")
+    monkeypatch.setenv("PATH", PRE_EXISTING_PATH)
 
     assert local_whisper._register_cuda_dll_dirs() == []
-    assert os.environ["PATH"] == "C:\\untouched"
+    assert os.environ["PATH"] == PRE_EXISTING_PATH
 
 
 def test_force_utf8_console_reconfigures_both_streams(monkeypatch):

@@ -7,6 +7,7 @@ import os
 import shutil
 import site
 import subprocess
+import sys
 import wave
 from pathlib import Path
 from typing import Any
@@ -29,9 +30,12 @@ def _register_cuda_dll_dirs() -> list[str]:
     `RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`.
 
     Returns the directories that were registered, for diagnostics and tests.
-    No-op off Windows, where the wheels carry RPATH entries instead.
+    No-op off Windows, where the wheels carry RPATH entries instead. The platform
+    check reads sys.platform rather than os.name because pathlib picks its
+    flavour from os.name: a test that patched os.name to exercise this branch
+    would make Path() build WindowsPath and fail on a POSIX runner.
     """
-    if os.name != "nt":
+    if not sys.platform.startswith("win"):
         return []
 
     registered: list[str] = []
