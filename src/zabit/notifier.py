@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 from typing import Protocol
+from zabit import _proc
 
 
 class Notifier(Protocol):
@@ -29,7 +30,7 @@ class DesktopNotifier:
         if self._os == "linux":
             notify_send = shutil.which("notify-send")
             if notify_send:
-                subprocess.run(
+                _proc.run(
                     [notify_send, "--app-name", self.app_name, title, body],
                     check=False,
                     timeout=5,
@@ -59,7 +60,7 @@ class DesktopNotifier:
         if not notify_send:
             return False
         try:
-            proc = subprocess.run(
+            proc = _proc.run(
                 [
                     notify_send,
                     "--app-name",

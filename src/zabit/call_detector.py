@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass
+from zabit import _proc
 
 _APP_NAME_RE = re.compile(r'application\.name\s*=\s*"([^"]+)"')
 _PROC_BIN_RE = re.compile(r'application\.process\.binary\s*=\s*"([^"]+)"')
@@ -81,7 +82,7 @@ def detect_active_call_apps() -> list[str]:
         if not pactl:
             return []
         try:
-            proc = subprocess.run(
+            proc = _proc.run(
                 [pactl, "list", "source-outputs"],
                 capture_output=True,
                 text=True,

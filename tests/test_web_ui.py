@@ -209,3 +209,41 @@ def test_web_ui_recordings_list_and_reprocess_security(tmp_path: Path):
             assert ctrl.last_report.note_path.exists()
     finally:
         server.stop()
+
+
+def test_status_payload_caches_hardware_between_polls(tmp_path, monkeypatch):
+    """The panel polls /api/status every 2.5s and each detection spawns nvidia-smi.
+
+    Measured before the cache: a live nvidia-smi process was caught in 24 of 80
+    samples across six polls. Hardware does not change at that rate, so the
+    report is reused inside HARDWARE_CACHE_SECONDS and re-read after it.
+    """
+    from zabit import web_ui as web_ui_module
+
+    cfg = AppConfig(vault=VaultConfig(path=tmp_path, auto_sync=False))
+    ctrl = PipelineController(
+        cfg,
+        notifier=_QuietNotifier(),
+        recorder_factory=lambda _c: _StubRecorder(tmp_path / "rec.wav"),
+    )
+    server = WebUIServer(ctrl, config_path=tmp_path / "config.toml", port=0)
+
+    real_detect = web_ui_module.detect_hardware
+    calls = {"n": 0}
+
+    def counting_detect(claude_command: str):
+        calls["n"] += 1
+        return real_detect(claude_command)
+
+    monkeypatch.setattr(web_ui_module, "detect_hardware", counting_detect)
+
+    first = server._cached_hardware("claude")
+    for _ in range(5):
+        again = server._cached_hardware("claude")
+        assert again is first
+    assert calls["n"] == 1, "cache must collapse repeated polls into one detection"
+
+    # Age the cache past its window: the next poll must detect again.
+    server._hw_cache_at -= web_ui_module.HARDWARE_CACHE_SECONDS + 1.0
+    server._cached_hardware("claude")
+    assert calls["n"] == 2, "cache must expire, otherwise newly installed tools never appear"

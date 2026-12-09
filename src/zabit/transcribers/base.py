@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from zabit.models import Segment
+from zabit import _proc
 
 
 class Transcriber(Protocol):
@@ -67,7 +68,7 @@ def probe_audio_channels(audio_path: Path) -> int:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return 1
-    proc = subprocess.run(
+    proc = _proc.run(
         [
             ffprobe,
             "-v",
@@ -98,7 +99,7 @@ def extract_mono_channel(audio_path: Path, channel_index: int, output_wav: Path)
     if not ffmpeg:
         raise RuntimeError("ffmpeg bulunamadı; çift kanal ayrıştırma için ffmpeg gerekir.")
     pan_expr = "mono|c0=FL" if channel_index == 0 else "mono|c0=FR"
-    proc = subprocess.run(
+    proc = _proc.run(
         [
             ffmpeg,
             "-y",

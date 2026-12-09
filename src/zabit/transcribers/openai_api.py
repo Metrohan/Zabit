@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 
 from zabit.models import Segment
+from zabit import _proc
 
 MAX_SINGLE_UPLOAD_BYTES = 24 * 1024 * 1024  # 24 MB safe ceiling for OpenAI/Groq APIs
 
@@ -98,7 +99,7 @@ class OpenAIWhisperAPITranscriber:
         if not ffmpeg:
             raise RuntimeError("24 MB üstü ses dosyasını bölmek için ffmpeg gerekir.")
         pattern = str(tmp_dir / "chunk_%03d.mp3")
-        proc = subprocess.run(
+        proc = _proc.run(
             [
                 ffmpeg,
                 "-y",

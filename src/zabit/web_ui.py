@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,10 +16,13 @@ from zabit.audio_devices import list_audio_devices, measure_audio_level
 from zabit.calendar_watcher import authenticate_google_calendar
 from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
-from zabit.hardware import detect_hardware
+from zabit.hardware import HardwareReport, detect_hardware
 from zabit.retention import AUDIO_EXTENSIONS
 from zabit.summarizer import SUPPORTED_SUMMARIZERS
 from zabit.web_page import render_dashboard_html
+
+# Panel /api/status'u 2,5 saniyede bir cagiriyor; donanim o hizda degismez.
+HARDWARE_CACHE_SECONDS = 30.0
 
 
 class WebUIServer:
@@ -48,6 +52,9 @@ class WebUIServer:
         self._auth_in_progress = False
         self._auth_error: str | None = None
 
+        self._hw_cache: HardwareReport | None = None
+        self._hw_cache_at = 0.0
+
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -56,9 +63,28 @@ class WebUIServer:
         bound_port = self._httpd.server_address[1] if self._httpd else self.port
         return f"http://{self.host}:{bound_port}/"
 
+    def _cached_hardware(self, claude_command: str) -> HardwareReport:
+        """Detect hardware at most once per HARDWARE_CACHE_SECONDS.
+
+        The panel polls /api/status every 2.5 seconds and this report costs an
+        `nvidia-smi` process every time. Hardware does not change at that rate,
+        and on Windows each of those processes also allocated a console window
+        before `_proc` started suppressing them. Externally installed tools
+        (ffmpeg appearing on PATH, for instance) still show up, just a cache
+        window later.
+        """
+        now = time.monotonic()
+        cached = self._hw_cache
+        if cached is not None and (now - self._hw_cache_at) < HARDWARE_CACHE_SECONDS:
+            return cached
+        report = detect_hardware(claude_command)
+        self._hw_cache = report
+        self._hw_cache_at = now
+        return report
+
     def build_status_payload(self) -> dict[str, Any]:
         cfg = self.controller.cfg
-        hw = detect_hardware(cfg.claude.command)
+        hw = self._cached_hardware(cfg.claude.command)
         resolved = cfg.resolve_whisper(gpu=hw.gpu, detect_gpu=False)
 
         with self._auth_lock:
