@@ -5,8 +5,11 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776ab.svg)](https://www.python.org/)
 [![Platform: Linux | Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg)](#quick-start)
 
-> **Privacy-first, open-source alternative to cloud meeting bots (Otter.ai, Fireflies, Read.ai, Granola).**
-> No bot joins your Google Meet, Zoom, or Microsoft Teams call. Audio stays on your machine, transcribes locally with **faster-whisper** (CPU or NVIDIA CUDA), summarizes into per-person action items via **Claude / Codex / Ollama / OpenAI API**, and writes structured Markdown directly into your **Obsidian** or second-brain vault.
+> **Local-first, open-source alternative to cloud meeting bots (Otter.ai, Fireflies, Read.ai, Granola).**
+> No bot joins your Google Meet, Zoom, or Microsoft Teams call. Audio is captured and transcribed locally with **faster-whisper** (CPU or NVIDIA CUDA), and optionally summarized into per-person action items via **Ollama (100% offline)**, **Claude / Codex / OpenAI-compatible API**, or **no-LLM draft mode** directly into your **Obsidian** or Markdown vault.
+
+> [!NOTE]
+> **Privacy boundary & consent:** Keeping audio local does **not** mean transcripts stay local if you enable a cloud LLM (`claude`, `codex`, `openai-api`). See [Privacy Boundary, Offline Mode & Consent](#privacy-boundary-offline-mode--consent) below before recording. Because no visible bot joins the call, always inform participants and obtain consent where required.
 
 [Türkçe Dokümantasyon (README.tr.md)](README.tr.md)
 
@@ -144,9 +147,30 @@ zabit process meeting.mp4 --title "Weekly Sync" --dry-run
 - **Does it work with Obsidian?**
   Yes. Point `vault.path` to any Obsidian or plain Markdown folder. Notes include YAML frontmatter, collapsible `<details>` raw transcript, and wiki-linked tasks in `Pending-Tasks.md`.
 
+## Privacy Boundary, Offline Mode & Consent
+
+Audio staying on your machine does **not** automatically mean your text transcript stays local. What leaves your machine depends strictly on the backends you configure:
+
+| Component / Backend | Leaves Your Machine? | Data Sent |
+| --- | --- | --- |
+| **Audio capture** (PipeWire / WASAPI / OBS) | No | None (saved locally) |
+| **Local `faster-whisper`** (default) | No | None (CPU/CUDA local) |
+| **Whisper API** (optional, opt-in) | **Yes** | Recorded audio file → configured Whisper API endpoint |
+| **Summarizer: None / Draft-only** | No | None (100% offline; writes `.transcript.txt` + Markdown draft to `Inbox/`) |
+| **Summarizer: `ollama`** (local) | No | None (100% offline via local Ollama server) |
+| **Summarizer: `claude` / `codex` / `openai-api`** | **Yes** | **Meeting text transcript** → selected external LLM provider |
+| **Google Calendar** (optional) | Metadata only | Read-only OAuth2 poll (`calendar.readonly`); no audio/transcript sent |
+
+### Running 100% Offline (No External APIs)
+- Keep transcription on local `faster-whisper` (`cpu-fast`, `cpu-balanced`, `gpu-fast`, or `gpu-max`).
+- For summarization, either use a local **Ollama** model (`ollama` only in your fallback chain) or **disable cloud LLM providers** so Zabıt writes the raw `.transcript.txt` and a structured draft Markdown note directly to `Inbox/` without any network calls.
+
+### Recording & Participant Consent
+Because Zabıt records local system audio without joining the call as a visible bot, remote participants receive **no automatic platform notification** that they are being recorded. You are responsible for informing participants and obtaining consent in accordance with applicable laws and workplace policies.
+
 ## Security & Privacy
 
-See [SECURITY.md](SECURITY.md) for details on local-first data handling, `127.0.0.1` CSRF/Origin enforcement, `calendar.readonly` OAuth scope, and `<transcript>` prompt-injection defenses.
+See [SECURITY.md](SECURITY.md) for details on local-first data handling, external API boundaries, `127.0.0.1` CSRF/Origin enforcement, `calendar.readonly` OAuth scope, and `<transcript>` prompt-injection defenses.
 
 ## License
 

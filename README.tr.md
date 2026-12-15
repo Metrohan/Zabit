@@ -61,6 +61,23 @@ zabit process kayit.mp4 --title "Haftalık" --dry-run
 - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
 - **Windows (Başlangıç klasörü):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
 
+## Gizlilik Sınırı, Tamamen Offline Mod ve Katılımcı Rızası
+
+Ses kaydının cihazda kalması, harici LLM özetleyici açıkken **transkript metninin de cihazda kaldığı anlamına gelmez**. Hangi verinin dışarı çıktığı seçtiğin motora bağlıdır:
+
+| Bileşen / Motor | Dışarı Veri Çıkar mı? | Gönderilen Veri |
+| --- | --- | --- |
+| **Ses kaydı** (PipeWire / WASAPI / OBS) | Hayır | Yok (yerel diskte kalır) |
+| **Yerel `faster-whisper`** (varsayılan) | Hayır | Yok (CPU/CUDA yerel) |
+| **Whisper API** (isteğe bağlı) | **Evet** | Kayıtlı ses dosyası → seçilen Whisper API uç noktası |
+| **Özetleyici: Yok / Yalnız Taslak** | Hayır | Yok (%100 offline; `.transcript.txt` ve taslak not `Inbox/` altına yazılır) |
+| **Özetleyici: `ollama`** (yerel) | Hayır | Yok (%100 offline yerel Ollama) |
+| **Özetleyici: `claude` / `codex` / `openai-api`** | **Evet** | **Toplantı transkript metni** → ilgili harici LLM sağlayıcısı |
+| **Google Calendar** (isteğe bağlı) | Yalnız takvim verisi | Salt okunur OAuth2 (`calendar.readonly`); ses/transkript gönderilmez |
+
+- **%100 Offline Çalışma (LLM'siz veya yerel Ollama):** Transkripsiyonu yerel `faster-whisper` profilinde tutup özetleyici zincirini yalnız yerel `ollama` olarak bırakabilir veya bulut LLM sağlayıcılarını kapatarak yalnızca ham transkript + taslak Markdown çıktısı alabilirsin.
+- **Katılımcı Rızası:** Zabıt görüşmeye görünür bir bot olarak katılmadığı için karşı taraf otomatik kayıt bildirimi almaz. Kayıt öncesi katılımcıları bilgilendirmek ve yürürlükteki yasalara/kurum kurallarına uygun rıza almak kullanıcının sorumluluğundadır.
+
 ## Lisans
 
 MIT — ayrıntılar için [LICENSE](LICENSE).
