@@ -17,6 +17,7 @@ from zabit.calendar_watcher import authenticate_google_calendar
 from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import HardwareReport, detect_hardware
+from zabit.privacy import is_loopback_url, privacy_status
 from zabit.retention import AUDIO_EXTENSIONS
 from zabit.summarizer import SUPPORTED_SUMMARIZERS
 from zabit.web_page import render_dashboard_html
@@ -96,6 +97,7 @@ class WebUIServer:
             "state": self.controller.state.value,
             "processing_stage": self.controller.processing_stage,
             "live_notes": self.controller.live_notes,
+            "privacy": privacy_status(cfg),
             "last_error": self.controller.last_error,
             "last_summary_markdown": self.controller.last_summary_markdown,
             "last_share_text": self.controller.last_share_text,
@@ -147,6 +149,7 @@ class WebUIServer:
                 "general": {
                     "self_name": cfg.general.self_name,
                     "language": cfg.general.language,
+                    "offline": cfg.general.offline,
                 },
                 "vault": {
                     "path": str(cfg.vault.path),
@@ -199,6 +202,20 @@ class WebUIServer:
         cfg = self.controller.cfg
 
         gen = body.get("general") or {}
+        offline = bool(gen.get("offline", cfg.general.offline))
+        # Validate before mutating anything, so a rejected request changes nothing.
+        if offline != cfg.general.offline:
+            with self._auth_lock:
+                busy = self._auth_in_progress
+            if busy or self.controller.state != PipelineState.IDLE:
+                raise ValueError("Offline mode can only be changed while idle (no recording or sign-in).")
+        if offline or cfg.offline_forced:
+            rec_in = body.get("recorder") or {}
+            backend = str(rec_in.get("backend", cfg.recorder.backend))
+            host = str(rec_in.get("obs_host") or cfg.recorder.obs_host).strip()
+            if backend == "obs" and not is_loopback_url(host):
+                raise ValueError(f"Offline mode: remote OBS host {host!r} is not allowed.")
+        cfg.general.offline = offline
         if "self_name" in gen and str(gen["self_name"]).strip():
             cfg.general.self_name = str(gen["self_name"]).strip()
         if "language" in gen and str(gen["language"]).strip():
@@ -321,6 +338,8 @@ class WebUIServer:
             pass
 
     def start_google_login(self) -> None:
+        if self.controller.cfg.is_offline:
+            raise ValueError("Offline mode is on: Google sign-in is disabled.")
         with self._auth_lock:
             if self._auth_in_progress:
                 return

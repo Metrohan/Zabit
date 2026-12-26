@@ -162,8 +162,11 @@ Audio staying on your machine does **not** automatically mean your text transcri
 | **Google Calendar** (optional) | Metadata only | Read-only OAuth2 poll (`calendar.readonly`); no audio/transcript sent |
 
 ### Running 100% Offline (No External APIs)
-- Keep transcription on local `faster-whisper` (`cpu-fast`, `cpu-balanced`, `gpu-fast`, or `gpu-max`).
-- For summarization, either use a local **Ollama** model (`ollama` only in your fallback chain) or **disable cloud LLM providers** so Zabıt writes the raw `.transcript.txt` and a structured draft Markdown note directly to `Inbox/` without any network calls.
+Turn on offline mode with `--offline` (for example `zabit ui --offline` or `zabit process meeting.wav --offline`), the Web UI checkbox, or `offline = true` under `[general]`.
+
+It skips every LLM (including local Ollama) and writes a transcript draft to `Inbox/`. It also forces local Whisper, blocks model downloads, and disables Google Calendar, remote OBS and `beyin.py sync`. Download your Whisper model once with offline mode off first.
+
+The Web UI badge and the CLI `[privacy]` line show `100% Local` or which external APIs will receive data. To summarize locally with Ollama, leave offline mode off and set `provider = "ollama"` with `fallback_providers = []`.
 
 ### Recording & Participant Consent
 Because Zabıt records local system audio without joining the call as a visible bot, remote participants receive **no automatic platform notification** that they are being recorded. You are responsible for informing participants and obtaining consent in accordance with applicable laws and workplace policies.

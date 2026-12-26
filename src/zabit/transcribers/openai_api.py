@@ -10,6 +10,8 @@ from pathlib import Path
 
 import httpx
 
+from zabit.privacy import is_loopback_url
+
 from zabit.models import Segment
 from zabit import _proc
 
@@ -67,7 +69,9 @@ class OpenAIWhisperAPITranscriber:
         if self._client is not None:
             resp = _send(self._client)
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as http_client:
+            with httpx.Client(
+                timeout=self.timeout_seconds, trust_env=not is_loopback_url(self.base_url)
+            ) as http_client:
                 resp = _send(http_client)
 
         if resp.status_code >= 400:

@@ -23,6 +23,7 @@ from zabit.daemon import MeetingDaemon
 from zabit.desktop_app import open_app_window, toggle_running_daemon
 from zabit.hardware import detect_hardware
 from zabit.models import MeetingMetadata
+from zabit.privacy import check_recorder_allowed, privacy_status
 from zabit.recorders import create_recorder, default_recording_path
 from zabit.recorders.linux_pipewire import detect_linux_audio_sources
 from zabit.summarizer import summarize_with_fallback
@@ -35,13 +36,25 @@ from zabit.vault_writer import list_vault_projects, write_to_vault
 from zabit.web_ui import WebUIServer
 
 
+def _load(args: argparse.Namespace, cfg_path: Path) -> AppConfig:
+    cfg = load_config(cfg_path)
+    cfg.offline_forced = getattr(args, "offline", False)
+    return cfg
+
+
+def _print_privacy(cfg: AppConfig) -> None:
+    mode = " (offline mode: no LLM, draft only)" if cfg.is_offline else ""
+    print(f"[privacy] {privacy_status(cfg)['label']}{mode}")
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
     hw = detect_hardware(cfg.claude.command)
     resolved = cfg.resolve_whisper(gpu=hw.gpu, detect_gpu=False)
 
     print("=== zabit doctor ===")
+    _print_privacy(cfg)
     print(f"OS              : {hw.os_name} ({hw.cpu_cores} çekirdek)")
     if hw.gpu:
         print(f"GPU             : {hw.gpu.name} ({hw.gpu.vram_mb} MB VRAM)")
@@ -109,7 +122,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 def _cmd_process(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
 
     if args.backend:
         cfg.whisper.backend = args.backend
@@ -133,6 +146,9 @@ def _cmd_process(args: argparse.Namespace) -> int:
         print(f"Hata: dosya bulunamadı: {audio_path}", file=sys.stderr)
         return 1
 
+    if cfg.is_offline and args.backend == "api":
+        print("[privacy] --backend api ignored in offline mode; using local Whisper.")
+    _print_privacy(cfg)
     resolved = cfg.resolve_whisper()
     transcript_cache = audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
     if transcript_cache.exists() and not getattr(args, "retranscribe", False):
@@ -176,6 +192,8 @@ def _cmd_process(args: argparse.Namespace) -> int:
     known_projects = list_vault_projects(cfg.vault)
 
     chain_label = " -> ".join([cfg.claude.provider, *cfg.claude.fallback_providers])
+    if cfg.is_offline:
+        chain_label = "offline draft (no LLM)"
     print(f"[2/3] Özetleniyor ({seg_count_label}, {len(known_projects)} proje, zincir: {chain_label})...")
     summary = summarize_with_fallback(
         transcript_text,
@@ -184,6 +202,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
         self_name=cfg.general.self_name,
         known_projects=known_projects,
         language=cfg.general.language,
+        offline=cfg.is_offline,
     )
     if summary.provider_used:
         print(f"      Kullanılan özetleyici: {summary.provider_used}")
@@ -203,7 +222,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
         metadata,
         summary,
         transcript_text,
-        do_sync=False if args.no_sync else None,
+        do_sync=False if args.no_sync or cfg.is_offline else None,
         language=cfg.general.language,
     )
     print(f"Toplantı notu : {report.note_path}")
@@ -217,10 +236,12 @@ def _cmd_process(args: argparse.Namespace) -> int:
 
 def _cmd_record(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
     if args.recorder:
         cfg.recorder.backend = args.recorder
 
+    check_recorder_allowed(cfg)
+    _print_privacy(cfg)
     recorder = create_recorder(cfg.recorder)
     out_path = Path(args.output).expanduser() if args.output else default_recording_path(args.title, ext=".wav")
     session = recorder.start(out_path)
@@ -248,7 +269,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 def _cmd_calendar_auth(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
+    if cfg.is_offline:
+        print("Offline mode is on: Google sign-in is disabled.", file=sys.stderr)
+        return 1
     creds_file = Path(args.credentials).expanduser() if args.credentials else cfg.calendar.credentials_file
     token_file = cfg.calendar.token_file
     authenticate_google_calendar(creds_file, token_file)
@@ -258,7 +282,7 @@ def _cmd_calendar_auth(args: argparse.Namespace) -> int:
 
 def _cmd_daemon(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
     if args.no_calendar:
         cfg.calendar.enabled = False
     if args.recorder:
@@ -268,6 +292,7 @@ def _cmd_daemon(args: argparse.Namespace) -> int:
     if args.backend:
         cfg.whisper.backend = args.backend
 
+    _print_privacy(cfg)
     daemon = MeetingDaemon(cfg, config_path=cfg_path)
     daemon.run(with_tray=not args.no_tray, with_ui=not args.no_ui, ui_port=args.port)
     return 0
@@ -275,7 +300,8 @@ def _cmd_daemon(args: argparse.Namespace) -> int:
 
 def _cmd_ui(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
-    cfg = load_config(cfg_path)
+    cfg = _load(args, cfg_path)
+    _print_privacy(cfg)
     controller = PipelineController(cfg)
     server = WebUIServer(controller, config_path=cfg_path, port=args.port)
     url = server.start()
@@ -304,9 +330,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Toplantı ses kaydı, Whisper transkripsiyonu, çoklu LLM özeti ve Obsidian/Markdown aktarımı.",
     )
     parser.add_argument("--config", help="Özel config.toml yolu")
+    offline_help = "No-LLM draft only; zero outbound network calls"
+    parser.add_argument("--offline", action="store_true", help=offline_help)
+    # Also accepted after the subcommand; SUPPRESS keeps it from undoing the global flag.
+    offline_parent = argparse.ArgumentParser(add_help=False)
+    offline_parent.add_argument("--offline", action="store_true", default=argparse.SUPPRESS, help=offline_help)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Donanım, araç ve kasa bağlantı kontrolü")
+    p_doc = sub.add_parser("doctor", parents=[offline_parent], help="Donanım, araç ve kasa bağlantı kontrolü")
     p_doc.set_defaults(func=_cmd_doctor)
 
     p_prof = sub.add_parser("profiles", help="Hazır Whisper profillerini listele")
@@ -319,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--force", action="store_true", help="Var olan config.toml üzerine yaz")
     p_init.set_defaults(func=_cmd_init)
 
-    p_proc = sub.add_parser("process", help="Bir ses/video dosyasını transkribe edip kasaya aktar")
+    p_proc = sub.add_parser("process", parents=[offline_parent], help="Bir ses/video dosyasını transkribe edip kasaya aktar")
     p_proc.add_argument("audio", help="Ses veya video dosyası (.wav, .m4a, .mp3, .mp4, .mkv)")
     p_proc.add_argument("--title", help="Toplantı başlığı")
     p_proc.add_argument("--date", help="Toplantı tarihi (YYYY-MM-DD)")
@@ -342,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proc.add_argument("--dry-run", action="store_true", help="Kasaya yazmadan terminalde göster")
     p_proc.set_defaults(func=_cmd_process)
 
-    p_rec = sub.add_parser("record", help="Mikrofon + sistem sesini kaydet (isteğe bağlı hemen işle)")
+    p_rec = sub.add_parser("record", parents=[offline_parent], help="Mikrofon + sistem sesini kaydet (isteğe bağlı hemen işle)")
     p_rec.add_argument("--recorder", choices=["native", "obs"], help="Ses kayıt motoru override")
     p_rec.add_argument("--output", help="Çıktı dosya yolu (varsayılan: yerel recordings klasörü)")
     p_rec.add_argument("--duration", type=float, help="Sabit kayıt süresi (saniye); verilmezse Enter ile durur")
@@ -367,11 +398,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--dry-run", action="store_true", help="Kasaya yazmadan terminalde göster")
     p_rec.set_defaults(func=_cmd_record)
 
-    p_cal = sub.add_parser("calendar-auth", help="Google Calendar salt-okunur OAuth2 girişi yap")
+    p_cal = sub.add_parser("calendar-auth", parents=[offline_parent], help="Google Calendar salt-okunur OAuth2 girişi yap")
     p_cal.add_argument("--credentials", help="Google Desktop OAuth credentials.json yolu")
     p_cal.set_defaults(func=_cmd_calendar_auth)
 
-    p_dae = sub.add_parser("daemon", help="Takvim izleyici + sistem tepsisi arka plan servisini başlat")
+    p_dae = sub.add_parser("daemon", parents=[offline_parent], help="Takvim izleyici + sistem tepsisi arka plan servisini başlat")
     p_dae.add_argument("--no-tray", action="store_true", help="Sistem tepsisi olmadan çalıştır")
     p_dae.add_argument("--no-ui", action="store_true", help="Yerel web kontrol panelini başlatma")
     p_dae.add_argument("--port", type=int, default=8765, help="Yerel web panel portu (varsayılan: 8765)")
@@ -385,7 +416,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_dae.set_defaults(func=_cmd_daemon)
 
-    p_ui = sub.add_parser("ui", help="Yerel web kontrol panelini aç (varsayılan: native --app penceresi)")
+    p_ui = sub.add_parser("ui", parents=[offline_parent], help="Yerel web kontrol panelini aç (varsayılan: native --app penceresi)")
     p_ui.add_argument("--port", type=int, default=8765, help="Yerel port (varsayılan: 8765)")
     p_ui.add_argument("--no-browser", action="store_true", help="Pencereyi otomatik açma")
     p_ui.add_argument("--browser-tab", action="store_true", help="Native --app penceresi yerine tarayıcı sekmesinde aç")

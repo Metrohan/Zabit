@@ -470,12 +470,20 @@ HTML_TEMPLATE = """<!doctype html>
           <button id="langEn" type="button" onclick="setUiLang('en')">EN</button>
           <button id="langTr" type="button" onclick="setUiLang('tr')">TR</button>
         </div>
+        <span id="privacyBadge" class="badge" role="status">Checking privacy…</span>
         <span class="badge"><span id="stateDot" class="dot idle"></span><span id="stateLabel">Loading...</span></span>
         <input type="text" id="manualTitle" placeholder="Meeting title (optional)" style="width: 205px;" />
         <button id="btnStart" class="btn btn-primary" onclick="startRecording()">Start Recording</button>
         <button id="btnStop" class="btn btn-danger hidden" onclick="stopRecording()">Stop &amp; Process</button>
       </div>
     </header>
+
+    <div class="card" style="margin-bottom: 18px;">
+      <div class="checks" style="margin: 0;">
+        <label><input type="checkbox" id="offlineMode" onchange="toggleOffline()" /> <span data-i18n="chkOffline">Offline mode: no LLM, draft only, zero outbound network calls</span></label>
+      </div>
+      <p class="sub" style="margin: 6px 0 0;" data-i18n="offlineSub">Saves the raw transcript without a summary. Also turns off the Whisper API, model downloads, Google Calendar and vault sync.</p>
+    </div>
 
     <!-- LIVE PROCESSING STAGE BAR -->
     <div id="stageBar" class="stage-bar hidden">
@@ -770,6 +778,11 @@ HTML_TEMPLATE = """<!doctype html>
         lblObsPass: "OBS Password",
         chkAutoSync: "Auto-run <code>beyin.py sync</code> if present in vault",
         sumTitle: "Summarizer & Rate-Limit Fallback",
+        chkOffline: "Offline mode: no LLM, draft only, zero outbound network calls",
+        offlineSub: "Saves the raw transcript without a summary. Also turns off the Whisper API, model downloads, Google Calendar and vault sync.",
+        privacyLocal: "100% Local",
+        privacyLlm: "External LLM API",
+        privacyAudio: "External audio API",
         sumSub: "If Claude hits a rate limit, automatically falls back to the next provider; if all fail, writes raw transcript as a draft.",
         lblSumPrimary: "Primary Summarizer",
         lblSumFallbacks: "Fallback Order (comma-separated)",
@@ -823,6 +836,11 @@ HTML_TEMPLATE = """<!doctype html>
         whisperTitle: "Whisper Transkripsiyon Seçenekleri",
         whisperSub: "Donanımına göre yerel CPU/GPU profili seç veya OpenAI-uyumlu API kullan.",
         tabLocal: "Yerel (faster-whisper)",
+        chkOffline: "Çevrimdışı mod: LLM yok, yalnızca taslak, dışarıya ağ çağrısı yok",
+        offlineSub: "Ham transkripti özetsiz kaydeder. Whisper API, model indirme, Google Takvim ve kasa senkronunu da kapatır.",
+        privacyLocal: "%100 Yerel",
+        privacyLlm: "Harici LLM API",
+        privacyAudio: "Harici ses API",
         tabApi: "API (Groq / OpenAI / GPU Sunucu)",
         lblModel: "Model",
         lblDevice: "Cihaz",
@@ -1077,8 +1095,34 @@ HTML_TEMPLATE = """<!doctype html>
       selectProfile(selectedWhisperProfile);
     }
 
+    function renderPrivacy(p) {
+      const parts = [];
+      if (p.llm_providers.length) parts.push(t("privacyLlm") + ": " + p.llm_providers.join(", "));
+      if (p.audio_api) parts.push(t("privacyAudio") + ": " + p.audio_api);
+      const badge = document.getElementById("privacyBadge");
+      badge.textContent = parts.join(" + ") || t("privacyLocal");
+      badge.style.color = p.external ? "var(--warn)" : "var(--ok)";
+      badge.style.borderColor = badge.style.color;
+      const box = document.getElementById("offlineMode");
+      box.checked = p.offline;
+      box.disabled = p.forced;
+    }
+
+    async function toggleOffline() {
+      const box = document.getElementById("offlineMode");
+      try {
+        // Applies immediately, without waiting for Save Settings.
+        updateStatusUI(await apiPost("/api/config", { general: { offline: box.checked } }));
+        showToast(t("toastSaved"));
+      } catch (err) {
+        box.checked = !box.checked;
+        showToast("Error: " + err.message);
+      }
+    }
+
     function updateStatusUI(data) {
       currentState = data;
+      renderPrivacy(data.privacy);
 
       const dot = document.getElementById("stateDot");
       const lbl = document.getElementById("stateLabel");
