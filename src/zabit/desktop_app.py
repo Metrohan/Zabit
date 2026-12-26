@@ -79,6 +79,7 @@ def toggle_running_daemon(config_dir: Path | None = None, *, title: str | None =
         headers={"X-CSRF-Token": csrf, "Content-Type": "application/json"},
         json={"title": title or ""},
         timeout=5.0,
+        trust_env=False,  # loopback only: never route through an HTTP proxy
     )
     payload = resp.json() if resp.content else {}
     if resp.status_code >= 400:

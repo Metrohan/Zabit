@@ -16,6 +16,7 @@ def create_transcriber(resolved: ResolvedWhisper) -> Transcriber:
             device=resolved.device,
             compute_type=resolved.compute_type,
             vad_filter=resolved.vad_filter,
+            offline=resolved.offline,
         )
     if resolved.backend == "api":
         return OpenAIWhisperAPITranscriber(

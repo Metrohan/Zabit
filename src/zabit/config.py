@@ -81,6 +81,7 @@ def default_config_path() -> Path:
 class GeneralConfig:
     self_name: str = "Me"
     language: str = "en"
+    offline: bool = False  # no-LLM draft only, zero outbound network calls
 
 
 @dataclass(slots=True)
@@ -158,6 +159,7 @@ class ResolvedWhisper:
     api_base_url: str
     api_model: str
     api_key_env: str
+    offline: bool = False
 
 
 @dataclass(slots=True)
@@ -168,6 +170,11 @@ class AppConfig:
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
     calendar: CalendarConfig = field(default_factory=CalendarConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
+    offline_forced: bool = False  # set by --offline for this run; never written to disk
+
+    @property
+    def is_offline(self) -> bool:
+        return self.offline_forced or self.general.offline
 
     def resolve_whisper(self, gpu: GpuInfo | None = None, detect_gpu: bool = True) -> ResolvedWhisper:
         """Resolve profile + explicit overrides into concrete Whisper runtime settings."""
@@ -204,7 +211,8 @@ class AppConfig:
             resolved_compute = "float16" if resolved_device == "cuda" else "int8"
 
         return ResolvedWhisper(
-            backend=w.backend,
+            backend="local" if self.is_offline else w.backend,
+            offline=self.is_offline,
             profile=profile_name,
             model=resolved_model,
             device=resolved_device,
@@ -237,6 +245,7 @@ class AppConfig:
             "general": {
                 "self_name": self.general.self_name,
                 "language": self.general.language,
+                "offline": self.general.offline,
             },
             "vault": {
                 "path": str(self.vault.path),
@@ -303,6 +312,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         general=GeneralConfig(
             self_name=str(gen_raw.get("self_name", "Me")),
             language=str(gen_raw.get("language", "en")),
+            offline=bool(gen_raw.get("offline", False)),
         ),
         vault=VaultConfig(
             path=Path(vault_raw.get("path", str(Path.home() / "Documents" / "Notes"))).expanduser(),
