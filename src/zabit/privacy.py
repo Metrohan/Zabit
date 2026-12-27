@@ -52,7 +52,7 @@ def privacy_status(cfg: AppConfig) -> dict[str, Any]:
         "external": bool(parts),
         "llm_providers": llm,
         "audio_api": audio,
-        "label": " + ".join(parts) or "100% Local",
+        "label": " + ".join(parts) or "Transcript & audio: local",
     }
 
 

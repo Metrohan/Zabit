@@ -240,7 +240,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
     if args.recorder:
         cfg.recorder.backend = args.recorder
 
-    check_recorder_allowed(cfg)
+    try:
+       check_recorder_allowed(cfg)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     _print_privacy(cfg)
     recorder = create_recorder(cfg.recorder)
     out_path = Path(args.output).expanduser() if args.output else default_recording_path(args.title, ext=".wav")

@@ -78,3 +78,24 @@ def test_openai_api_transcriber_missing_key_raises(tmp_path: Path, monkeypatch):
     )
     with pytest.raises(RuntimeError, match="MISSING_TEST_KEY"):
         tr.transcribe_file(sample)
+def test_local_whisper_offline_uses_cached_model_without_downloading(monkeypatch):
+    import sys
+    from types import ModuleType
+    from zabit.transcribers import local_whisper
+
+    fake_whisper = ModuleType("faster_whisper")
+    fake_whisper.WhisperModel = lambda *args, **kwargs: None
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_whisper)
+
+    def cached_model(_model):
+        raise RuntimeError("Model not cached")
+
+    monkeypatch.setattr(local_whisper, "_cached_model_dir", cached_model)
+
+    transcriber = local_whisper.LocalWhisperTranscriber(
+        model="small",
+        offline=True,
+    )
+
+    with pytest.raises(RuntimeError, match="Model not cached"):
+        transcriber._load_model()

@@ -780,7 +780,7 @@ HTML_TEMPLATE = """<!doctype html>
         sumTitle: "Summarizer & Rate-Limit Fallback",
         chkOffline: "Offline mode: no LLM, draft only, zero outbound network calls",
         offlineSub: "Saves the raw transcript without a summary. Also turns off the Whisper API, model downloads, Google Calendar and vault sync.",
-        privacyLocal: "100% Local",
+        privacyLocal: "Transcript & audio: local",
         privacyLlm: "External LLM API",
         privacyAudio: "External audio API",
         sumSub: "If Claude hits a rate limit, automatically falls back to the next provider; if all fail, writes raw transcript as a draft.",
