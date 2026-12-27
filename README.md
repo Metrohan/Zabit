@@ -166,7 +166,7 @@ Turn on offline mode with `--offline` (for example `zabit ui --offline` or `zabi
 
 It skips every LLM (including local Ollama) and writes a transcript draft to `Inbox/`. It also forces local Whisper, blocks model downloads, and disables Google Calendar, remote OBS and `beyin.py sync`. Download your Whisper model once with offline mode off first.
 
-The Web UI badge and the CLI `[privacy]` line show `Transcript & audio: local` or which external APIs will receive data. To summarize locally with Ollama, leave offline mode off and set `provider = "ollama"` with `fallback_providers = []`.
+The Web UI badge and the CLI `[privacy]` line show "Transcript & audio: local" or which external APIs will receive data. To summarize locally with Ollama, leave offline mode off and set `provider = "ollama"` with `fallback_providers = []`.
 
 ### Recording & Participant Consent
 Because Zabıt records local system audio without joining the call as a visible bot, remote participants receive **no automatic platform notification** that they are being recorded. You are responsible for informing participants and obtaining consent in accordance with applicable laws and workplace policies.
