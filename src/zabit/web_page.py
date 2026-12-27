@@ -838,7 +838,7 @@ HTML_TEMPLATE = """<!doctype html>
         tabLocal: "Yerel (faster-whisper)",
         chkOffline: "Çevrimdışı mod: LLM yok, yalnızca taslak, dışarıya ağ çağrısı yok",
         offlineSub: "Ham transkripti özetsiz kaydeder. Whisper API, model indirme, Google Takvim ve kasa senkronunu da kapatır.",
-        privacyLocal: "%100 Yerel",
+        privacyLocal: "Transkript ve ses: yerel"
         privacyLlm: "Harici LLM API",
         privacyAudio: "Harici ses API",
         tabApi: "API (Groq / OpenAI / GPU Sunucu)",

@@ -241,7 +241,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
         cfg.recorder.backend = args.recorder
 
     try:
-       check_recorder_allowed(cfg)
+        check_recorder_allowed(cfg)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
