@@ -21,7 +21,7 @@ from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_pa
 from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import HardwareReport, detect_hardware
 from zabit.privacy import is_loopback_url, privacy_status
-from zabit.retention import AUDIO_EXTENSIONS
+from zabit.retention import AUDIO_EXTENSIONS, is_empty_side_file
 from zabit.summarizer import SUPPORTED_SUMMARIZERS
 from zabit.web_page import render_dashboard_html
 
@@ -450,7 +450,11 @@ class WebUIServer:
             return []
         entries: list[tuple[float, Path]] = []
         for item in self.recordings_dir.iterdir():
-            if item.is_file() and item.suffix.lower() in AUDIO_EXTENSIONS:
+            if (
+                item.is_file()
+                and item.suffix.lower() in AUDIO_EXTENSIONS
+                and not is_empty_side_file(item)
+            ):
                 try:
                     entries.append((item.stat().st_mtime, item))
                 except OSError:

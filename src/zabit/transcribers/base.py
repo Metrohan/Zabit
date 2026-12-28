@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -62,6 +63,53 @@ def merge_channel_segments(
             merged.append(Segment(start=seg.start, end=seg.end, text=seg.text.strip(), speaker=other_name))
     merged.sort(key=lambda s: (s.start, s.end))
     return merged
+
+
+# What Whisper writes over silence: closing lines of the subtitled videos it was
+# trained on. Matched against the whole segment only, never inside a sentence.
+_SUBTITLE_BOILERPLATE = frozenset(
+    {
+        "izlediğiniz için teşekkür ederim",
+        "izlediğiniz için teşekkür ederiz",
+        "izlediğiniz için teşekkürler",
+        "altyazı m k",
+        "abone olmayı unutmayın",
+        "thanks for watching",
+        "thank you for watching",
+        "please subscribe",
+        "subtitles by the amara org community",
+    }
+)
+
+
+def _spoken_form(text: str) -> str:
+    kucuk = text.replace("İ", "i").lower()  # "İ".lower() is two characters
+    return " ".join(re.findall(r"\w+", kucuk))
+
+
+def drop_invented_segments(segments: list[Segment]) -> list[Segment]:
+    """Remove text of one channel that Whisper produced without anybody saying it.
+
+    Measured 28 Dec on three real meetings, on the channel of someone who was
+    mostly listening: subtitle closings in all three, and in one of them "Evet."
+    about thirty times in a row, one per second. Left in, they stand in the
+    transcript as that person's words. Whisper's own no_speech_prob is no help:
+    large-v3-turbo returned 0.0 for every segment, real and invented alike.
+
+    A run of three or more identical segments keeps its first one: people do
+    say "evet, evet", and the first may well be real.
+    """
+    kalan: list[Segment] = []
+    i = 0
+    while i < len(segments):
+        soz = _spoken_form(segments[i].text)
+        j = i + 1
+        while j < len(segments) and _spoken_form(segments[j].text) == soz:
+            j += 1
+        if soz not in _SUBTITLE_BOILERPLATE:
+            kalan.extend(segments[i : i + 1] if j - i >= 3 else segments[i:j])
+        i = j
+    return kalan
 
 
 def probe_audio_channels(audio_path: Path) -> int:
@@ -146,6 +194,11 @@ def transcribe_audio(
             right_wav = extract_mono_channel(audio_path, 1, tmp_dir / "right.wav")
             left_segs = transcriber.transcribe_file(left_wav, language=language)
             right_segs = transcriber.transcribe_file(right_wav, language=language)
-        return merge_channel_segments(left_segs, right_segs, self_name=self_name, other_name=other_name)
+        return merge_channel_segments(
+            drop_invented_segments(left_segs),
+            drop_invented_segments(right_segs),
+            self_name=self_name,
+            other_name=other_name,
+        )
 
-    return transcriber.transcribe_file(audio_path, language=language)
+    return drop_invented_segments(transcriber.transcribe_file(audio_path, language=language))

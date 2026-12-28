@@ -303,6 +303,9 @@ class PipelineController:
         self._jobs.append(job)
         return job
 
+    def _log(self, line: str) -> None:
+        datastore.append_log(self.cfg.resolve_data_dir(), line)
+
     def _finish_job(self, job: _Job) -> None:
         with self._lock:
             self._jobs.remove(job)
@@ -403,8 +406,14 @@ class PipelineController:
             self._reminded_minutes = 0
             self._last_error = None
             self._live_notes = ""
+            # Now and not at the end: a daemon that dies mid-meeting must leave
+            # the title behind for whoever recovers the audio.
+            datastore.save_meeting(out_path, self._active_metadata, self.cfg.resolve_data_dir())
             self._set_state(PipelineState.RECORDING)
 
+        # Logged here because every way of starting ends up here. Logged by the
+        # CLI only, a recording a call or the panel started left no trace.
+        self._log(f"kayit basladi: {meeting_title} -> {out_path.name}")
         self.notifier.info("Kayıt Başladı", f"{meeting_title} ({session.backend})")
         return True
 
@@ -446,6 +455,8 @@ class PipelineController:
             self._active_recording_path = None
             self._set_state(PipelineState.PROCESSING)
 
+        self._log(f"kayit durdu: {metadata.title}")
+
         def _worker() -> None:
             try:
                 # Before waiting for a turn: the microphone has to be let go of
@@ -469,6 +480,7 @@ class PipelineController:
                         if metadata.user_notes
                         else levels
                     )
+                datastore.save_meeting(audio_path, metadata, self.cfg.resolve_data_dir())
                 if job.previous is not None:
                     job.previous.wait()
                 resolved = self.cfg.resolve_whisper()
@@ -508,6 +520,9 @@ class PipelineController:
                     language=self.cfg.general.language,
                     do_sync=False if self.cfg.is_offline else None,
                 )
+                datastore.save_meeting(
+                    audio_path, metadata, self.cfg.resolve_data_dir(), note_path=report.note_path
+                )
                 # A dated copy next to the run's other artefacts: the vault is
                 # the note's home, but a note moved, renamed or edited by hand
                 # can no longer be compared against what was produced.
@@ -544,6 +559,7 @@ class PipelineController:
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
+                self._log(f"isleme hatasi: {metadata.title}: {exc}")
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
                 self._finish_job(job)
@@ -621,10 +637,9 @@ class PipelineController:
             job = self._add_job(audio_path, "transcribing")
             self._set_state(PipelineState.PROCESSING)
 
-        metadata = MeetingMetadata(
-            title=title or audio_path.stem,
-            date=date.today().isoformat(),
-        )
+        metadata = datastore.load_meeting(audio_path, self.cfg.resolve_data_dir())
+        if title:
+            metadata.title = title
 
         def _worker() -> None:
             try:
@@ -664,6 +679,10 @@ class PipelineController:
                     transcript,
                     language=self.cfg.general.language,
                     do_sync=False if self.cfg.is_offline else None,
+                    replace=datastore.replaceable_note(audio_path, self.cfg.resolve_data_dir()),
+                )
+                datastore.save_meeting(
+                    audio_path, metadata, self.cfg.resolve_data_dir(), note_path=report.note_path
                 )
                 # A dated copy next to the run's other artefacts: the vault is
                 # the note's home, but a note moved, renamed or edited by hand
@@ -695,6 +714,7 @@ class PipelineController:
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
+                self._log(f"isleme hatasi: {metadata.title}: {exc}")
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
                 self._finish_job(job)

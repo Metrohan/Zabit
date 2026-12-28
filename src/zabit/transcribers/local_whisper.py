@@ -133,6 +133,26 @@ def _cached_model_dir(model: str) -> str:
     return str(path)
 
 
+# Far below any speech: the quietest plausible words measured peaked near -44 dBFS,
+# while a headset that gates its microphone sits near -96 between sentences.
+_SILENCE_DBFS = -60.0
+
+
+def is_silent(audio: Any, start: float, end: float, rate: int = 16000) -> bool:
+    """True when not even the loudest 20 ms of the stretch could carry speech."""
+    import numpy as np
+
+    if isinstance(audio, str):  # undecoded path: nothing to measure
+        return False
+    kesit = audio[int(start * rate) : int(end * rate)]
+    kare = rate // 50
+    kesit = kesit[: len(kesit) // kare * kare]
+    if len(kesit) == 0:
+        return False
+    rms = float(np.sqrt((kesit.reshape(-1, kare) ** 2).mean(axis=1)).max())
+    return rms < 10 ** (_SILENCE_DBFS / 20)
+
+
 class LocalWhisperTranscriber:
     """Runs faster-whisper locally on CPU or NVIDIA CUDA GPU."""
 
@@ -188,6 +208,6 @@ class LocalWhisperTranscriber:
         segments: list[Segment] = []
         for seg in raw_segments:
             text = (seg.text or "").strip()
-            if text:
+            if text and not is_silent(audio_input, float(seg.start), float(seg.end)):
                 segments.append(Segment(start=float(seg.start), end=float(seg.end), text=text))
         return segments

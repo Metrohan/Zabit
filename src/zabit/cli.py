@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import sys
 import time
 import webbrowser
-from datetime import date
 from pathlib import Path
 from typing import Sequence
 
@@ -24,7 +22,6 @@ from zabit.controller import PipelineController
 from zabit.daemon import MeetingDaemon
 from zabit.desktop_app import open_app_window, toggle_running_daemon
 from zabit.hardware import detect_hardware
-from zabit.models import MeetingMetadata
 from zabit.privacy import check_recorder_allowed, privacy_status
 from zabit.recorders import create_recorder, default_recording_path, describe_channel_levels
 from zabit.recorders.linux_pipewire import detect_linux_audio_sources
@@ -181,12 +178,11 @@ def _cmd_process(args: argparse.Namespace) -> int:
         return 1
 
     attendees = [a.strip() for a in (args.attendees or "").split(",") if a.strip()]
-    metadata = MeetingMetadata(
-        title=args.title or audio_path.stem,
-        date=args.date or date.today().isoformat(),
-        attendees=attendees,
-        description=args.description or "",
-    )
+    metadata = datastore.load_meeting(audio_path, cfg.resolve_data_dir())
+    metadata.title = args.title or metadata.title
+    metadata.date = args.date or metadata.date
+    metadata.attendees = attendees or metadata.attendees
+    metadata.description = args.description or metadata.description
     known_projects = list_vault_projects(cfg.vault)
 
     chain_label = " -> ".join([cfg.claude.provider, *cfg.claude.fallback_providers])
@@ -222,7 +218,9 @@ def _cmd_process(args: argparse.Namespace) -> int:
         transcript_text,
         do_sync=False if args.no_sync or cfg.is_offline else None,
         language=cfg.general.language,
+        replace=datastore.replaceable_note(audio_path, cfg.resolve_data_dir()),
     )
+    datastore.save_meeting(audio_path, metadata, cfg.resolve_data_dir(), note_path=report.note_path)
     print(f"Toplantı notu : {report.note_path}")
     if report.queue_path:
         print(f"Görev kuyruğu : {report.queue_path} (+{report.tasks_added} görev)")
@@ -352,14 +350,6 @@ def _cmd_toggle(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
     action = toggle_running_daemon(cfg_path.parent, title=args.title)
     print(f"zabit toggle: {action}")
-    # The start and the stop are the two moments the log is actually asked
-    # about afterwards ("when did this meeting begin?"), and neither leaves a
-    # trace anywhere else: the console scrolls away and the note only carries
-    # the summariser's own timestamps.
-    with contextlib.suppress(Exception):
-        cfg = load_config(cfg_path)
-        baslik = f" ({args.title})" if getattr(args, "title", None) else ""
-        datastore.append_log(cfg.resolve_data_dir(), f"toggle: {action}{baslik}")
     return 0
 
 

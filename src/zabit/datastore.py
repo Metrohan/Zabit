@@ -19,8 +19,13 @@ what has already been done.
 
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import json
+import re
+from datetime import date, datetime
 from pathlib import Path
+
+from zabit.models import MeetingMetadata
 
 RECORDINGS = "recordings"
 TRANSCRIPTS = "transcripts"
@@ -63,6 +68,76 @@ def write_transcript(audio_path: Path, text: str, data_dir: Path | None = None) 
         return hedef
     except (OSError, ValueError):
         return None
+
+
+_RECORDING_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})_\d{2}-\d{2}-\d{2}(?:-(.+))?$")
+
+
+def _meeting_path(audio_path: Path, data_dir: Path) -> Path:
+    return data_dir / TRANSCRIPTS / f"{audio_path.stem}.json"
+
+
+def _read_meeting(audio_path: Path, data_dir: Path) -> dict:
+    try:
+        veri = json.loads(_meeting_path(audio_path, data_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return veri if isinstance(veri, dict) else {}
+
+
+def save_meeting(
+    audio_path: Path, metadata: MeetingMetadata, data_dir: Path, *, note_path: Path | None = None
+) -> None:
+    """Remember what a recording is called and which note came out of it.
+
+    The file name keeps only an ASCII slug, so a recording recovered after a
+    crash or summarised again had no title, date or live notes of its own.
+    The note's hash tells a note nobody touched from one edited by hand.
+    Never raises: this is a convenience, the recording is not.
+    """
+    veri = _read_meeting(audio_path, data_dir)
+    veri.update(
+        title=metadata.title,
+        date=metadata.date,
+        attendees=list(metadata.attendees),
+        description=metadata.description,
+        user_notes=metadata.user_notes,
+    )
+    try:
+        if note_path is not None:
+            veri["note"] = str(note_path)
+            veri["note_sha256"] = hashlib.sha256(note_path.read_bytes()).hexdigest()
+        hedef = _meeting_path(audio_path, data_dir)
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        hedef.write_text(json.dumps(veri, ensure_ascii=False, indent=1), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def load_meeting(audio_path: Path, data_dir: Path) -> MeetingMetadata:
+    """The meeting behind a recording: what was saved, else what the name says."""
+    veri = _read_meeting(audio_path, data_dir)
+    ad = _RECORDING_NAME.match(audio_path.stem)
+    baslik = (ad.group(2) or "").replace("-", " ").strip().capitalize() if ad else ""
+    return MeetingMetadata(
+        title=str(veri.get("title") or baslik or audio_path.stem),
+        date=str(veri.get("date") or (ad.group(1) if ad else date.today().isoformat())),
+        attendees=[str(a) for a in veri.get("attendees") or []],
+        description=str(veri.get("description") or ""),
+        user_notes=str(veri.get("user_notes") or ""),
+    )
+
+
+def replaceable_note(audio_path: Path, data_dir: Path) -> Path | None:
+    """The note written earlier for this recording, if nobody has changed it since."""
+    veri = _read_meeting(audio_path, data_dir)
+    try:
+        yol = Path(veri["note"])
+        if hashlib.sha256(yol.read_bytes()).hexdigest() == veri["note_sha256"]:
+            return yol
+    except (KeyError, TypeError, OSError, ValueError):
+        pass
+    return None
 
 
 def write_summary_copy(

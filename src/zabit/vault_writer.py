@@ -231,8 +231,13 @@ def write_to_vault(
     *,
     do_sync: bool | None = None,
     language: str = "en",
+    replace: Path | None = None,
 ) -> WriteReport:
-    """Write the meeting note and approval queue items into the vault."""
+    """Write the meeting note and approval queue items into the vault.
+
+    `replace` is the untouched note of an earlier run over the same recording:
+    it is written over where it stands, and its tasks are not queued twice.
+    """
     known_projects = set(list_vault_projects(vault_cfg))
     if summary.project in known_projects:
         matched_project = summary.project
@@ -242,9 +247,15 @@ def write_to_vault(
         matched_project = "inbox"
         target_dir = vault_cfg.path / vault_cfg.inbox_dir
 
+    if replace is not None:
+        target_dir = replace.parent
+        if target_dir == vault_cfg.path / vault_cfg.inbox_dir:
+            matched_project = "inbox"
+        else:
+            matched_project = target_dir.parent.name
     target_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{metadata.date}-{slugify(metadata.title)}"
-    note_path = _unique_path(target_dir, stem)
+    note_path = replace or _unique_path(target_dir, stem)
 
     note_content = render_meeting_note(
         metadata,
@@ -257,9 +268,16 @@ def write_to_vault(
         note_content = enforce_no_em_dash(note_content)
     note_path.write_text(note_content, encoding="utf-8")
 
+    tasks = summary.my_tasks
+    if replace is not None:
+        # The model words the same task differently each time, so comparing
+        # titles would not find the duplicates. The source link does.
+        queue = vault_cfg.path / vault_cfg.approval_queue
+        if queue.exists() and f"[[{note_path.stem}]]" in queue.read_text(encoding="utf-8"):
+            tasks = []
     queue_path = append_approval_queue(
         vault_cfg,
-        summary.my_tasks,
+        tasks,
         meeting_title=metadata.title,
         meeting_date=metadata.date,
         project=matched_project,
@@ -276,7 +294,7 @@ def write_to_vault(
     return WriteReport(
         note_path=note_path,
         queue_path=queue_path,
-        tasks_added=len(summary.my_tasks),
+        tasks_added=len(tasks),
         synced=synced,
         sync_message=sync_msg,
     )
