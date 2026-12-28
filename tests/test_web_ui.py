@@ -247,3 +247,99 @@ def test_status_payload_caches_hardware_between_polls(tmp_path, monkeypatch):
     server._hw_cache_at -= web_ui_module.HARDWARE_CACHE_SECONDS + 1.0
     server._cached_hardware("claude")
     assert calls["n"] == 2, "cache must expire, otherwise newly installed tools never appear"
+
+
+def test_a_rejected_request_still_delivers_its_reply(tmp_path: Path):
+    """A 403 must reach the client, body and all.
+
+    Root cause found on 28 Dec: `do_POST` answered a bad CSRF token without
+    reading the request body, so the kernel sent RST instead of FIN when the
+    connection closed and the client lost the reply mid-read
+    (`WinError 10053`). It failed about five times in forty, and never once
+    when the same request carried no body, which is what identified it.
+
+    The cost was not the flaky test. A panel whose token had gone stale, which
+    is exactly when this path runs, got a transport error instead of
+    "Geçersiz CSRF token" and could not say what was wrong.
+
+    One rejection reproduces it only sometimes, so this sends many: with the
+    body left unread the chance of getting through all of them is about two in
+    a hundred.
+    """
+    cfg = AppConfig()
+    cfg.vault.path = tmp_path / "vault"
+    controller = PipelineController(
+        cfg,
+        notifier=_QuietNotifier(),
+        recorder_factory=lambda _c: _StubRecorder(tmp_path / "rec.wav"),
+    )
+    server = WebUIServer(controller, config_path=tmp_path / "config.toml", port=0)
+    base_url = server.start()
+    try:
+        with httpx.Client(base_url=base_url, timeout=5.0) as client:
+            govde = {"whisper": {"profile": "gpu-fast"}, "dolgu": "x" * 4096}
+            for i in range(25):
+                r = client.post("/api/config", json=govde)  # no CSRF header
+                assert r.status_code == 403, f"{i}. istek {r.status_code} dondu"
+                assert "CSRF" in r.json()["error"], f"{i}. istekte hata metni gelmedi"
+    finally:
+        server.stop()
+
+
+def test_sending_a_reply_consumes_the_request_body(tmp_path: Path):
+    """The mechanism behind the test above, measured without the network.
+
+    `test_a_rejected_request_still_delivers_its_reply` exercises the real
+    sockets but only catches this regression about half the time, because the
+    RST is a race. This one is deterministic: it calls the handler's own
+    `_send_json` with a body waiting in the read buffer and checks the buffer
+    is empty afterwards. Both are kept: one measures the behaviour the user
+    sees, the other the mechanism that produces it.
+    """
+    import io as _io
+
+    cfg = AppConfig()
+    cfg.vault.path = tmp_path / "vault"
+    controller = PipelineController(cfg, notifier=_QuietNotifier())
+    server = WebUIServer(controller, config_path=tmp_path / "config.toml", port=0)
+    Handler = server._make_handler()
+
+    sahte = Handler.__new__(Handler)  # no socket: only the two methods are used
+    govde = b"x" * 4096
+    sahte.rfile = _io.BytesIO(govde)
+    sahte.wfile = _io.BytesIO()
+    sahte.headers = {"Content-Length": str(len(govde))}
+    sahte._body_read = False
+    sahte.send_response = lambda *_a, **_k: None
+    sahte.send_header = lambda *_a, **_k: None
+    sahte.end_headers = lambda: None
+
+    Handler._send_json(sahte, 403, {"error": "Geçersiz CSRF token."})
+
+    assert sahte.rfile.read() == b"", "yanit gonderilirken istek govdesi okunmadan kaldi"
+    assert sahte._body_read is True
+
+
+def test_a_body_that_was_already_read_is_not_drained_twice(tmp_path: Path):
+    """Draining must not eat what follows on a reused connection."""
+    import io as _io
+
+    cfg = AppConfig()
+    cfg.vault.path = tmp_path / "vault"
+    controller = PipelineController(cfg, notifier=_QuietNotifier())
+    server = WebUIServer(controller, config_path=tmp_path / "config.toml", port=0)
+    Handler = server._make_handler()
+
+    sahte = Handler.__new__(Handler)
+    sonraki_istek = b"GET /api/status HTTP/1.0\r\n\r\n"
+    sahte.rfile = _io.BytesIO(sonraki_istek)
+    sahte.wfile = _io.BytesIO()
+    sahte.headers = {"Content-Length": "4096"}
+    sahte._body_read = True  # the handler already read this request's body
+    sahte.send_response = lambda *_a, **_k: None
+    sahte.send_header = lambda *_a, **_k: None
+    sahte.end_headers = lambda: None
+
+    Handler._send_json(sahte, 200, {"ok": True})
+
+    assert sahte.rfile.read() == sonraki_istek, "sonraki istek yutuldu"

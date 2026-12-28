@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Iterable
 
 AUDIO_EXTENSIONS = {".wav", ".m4a", ".mp3", ".mp4", ".mkv", ".ogg", ".flac"}
 
@@ -42,3 +43,51 @@ def cleanup_old_recordings(recordings_dir: Path, retention_days: int, *, now: fl
                 except OSError:
                     pass
     return removed
+
+
+# A WAV header and nothing after it. Windows reports a loopback device per
+# output, so a machine with a headset, speakers and a monitor writes one of
+# these per unused output on every recording.
+_EMPTY_WAV_BYTES = 128
+
+
+def discard_empty_side_files(
+    recordings_dir: Path, *, in_use: Iterable[Path] = ()
+) -> list[Path]:
+    """Delete extra-output files that hold no audio, whenever they turn up.
+
+    The recorder already drops these when it stops, but the handle is not
+    always free at that moment: measured 28 Dec, the same deletion worked in
+    two runs and failed silently in a third. This is the second layer, run on
+    the next pass, so a file that was locked once does not sit there forever.
+
+    Only `.cikisN.wav` files are considered, and only while they are smaller
+    than a WAV header plus a little: a real recording is never touched, even
+    when its own channel happened to be silent.
+
+    `in_use` names the main recordings still open. A recording that has just
+    started has side files that are nothing but a header so far, and they look
+    exactly like the leftovers this removes.
+    """
+    if not recordings_dir.is_dir():
+        return []
+
+    canli = {p.stem for p in in_use}
+    atilan: list[Path] = []
+    for entry in recordings_dir.iterdir():
+        if not entry.is_file() or not entry.name.endswith(".wav"):
+            continue
+        kok = entry.name[: -len(".wav")]
+        parca = kok.rsplit(".", 1)
+        if len(parca) != 2 or not parca[1].startswith("cikis") or not parca[1][5:].isdigit():
+            continue
+        if parca[0] in canli:
+            continue
+        try:
+            if entry.stat().st_size > _EMPTY_WAV_BYTES:
+                continue
+            entry.unlink()
+            atilan.append(entry)
+        except OSError:
+            continue  # still locked, or already gone: the next pass sees it
+    return atilan

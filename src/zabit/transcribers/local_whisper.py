@@ -14,6 +14,7 @@ from typing import Any
 
 from zabit.models import Segment
 from zabit import _proc
+from zabit._tools import find_tool
 
 
 def _register_cuda_dll_dirs() -> list[str]:
@@ -81,7 +82,7 @@ def load_audio_float32_16k(audio_path: Path) -> Any:
         except wave.Error:
             pass
 
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_tool("ffmpeg")
     if not ffmpeg:
         # Fall back to path string if ffmpeg is absent
         return str(audio_path)

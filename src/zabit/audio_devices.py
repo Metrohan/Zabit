@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from zabit import _proc
+from zabit._tools import find_tool
 
 _MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", re.IGNORECASE)
 _MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", re.IGNORECASE)
@@ -143,7 +144,7 @@ def measure_audio_level(source_id: str | None = None, *, duration: float = 2.0) 
     if system != "linux":
         return {"max_db": -91.0, "mean_db": -91.0, "level_pct": 0, "has_signal": False, "note": "Linux PulseAudio/PipeWire test"}
 
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_tool("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg bulunamadı.")
 

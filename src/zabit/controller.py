@@ -2,28 +2,80 @@
 
 from __future__ import annotations
 
+import os
+import platform
+import queue
+import shutil
 import threading
+import time
+from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Callable
 
+from zabit import _proc
 from zabit.calendar_watcher import CalendarEvent
 from zabit.config import AppConfig, ResolvedWhisper, default_data_dir
 from zabit.models import MeetingMetadata, Segment, SummaryResult
 from zabit.notifier import DesktopNotifier, Notifier
 from zabit.privacy import check_recorder_allowed
-from zabit.recorders import Recorder, create_recorder, default_recording_path
-from zabit.retention import cleanup_old_recordings
+from zabit.recorders import (
+    Recorder,
+    create_recorder,
+    default_recording_path,
+    channel_meters,
+    describe_channel_levels,
+)
+from zabit import datastore
+from zabit.retention import cleanup_old_recordings, discard_empty_side_files
 from zabit.summarizer import summarize_with_fallback
 from zabit.transcribers import create_transcriber, format_transcript, transcribe_audio
 from zabit.vault_writer import WriteReport, list_vault_projects, write_to_vault
+
+
+def open_document(path: Path) -> bool:
+    """Open a file with the desktop's default application.
+
+    Kept as one module-level function on purpose: it is the only place in the
+    package that puts a window on the user's screen, so it is also the only
+    thing a test has to replace. The first version called os.startfile straight
+    from the controller and the test suite opened its own temporary note in the
+    editor -- twelve editor processes for one green run.
+    """
+    try:
+        if platform.system().lower() == "windows":
+            os.startfile(str(path))  # noqa: S606 - our own note, our own path
+            return True
+        opener = shutil.which("xdg-open")
+        if not opener:
+            return False
+        _proc.popen([opener, str(path)])
+        return True
+    except Exception as exc:  # pragma: no cover - desktop integration path
+        print(f"[zabit] Dosya acilamadi ({path}): {exc}")
+        return False
 
 
 class PipelineState(str, Enum):
     IDLE = "idle"
     RECORDING = "recording"
     PROCESSING = "processing"
+
+
+@dataclass(eq=False)
+class _Job:
+    """One recording on its way to a note.
+
+    `previous` chains the jobs: each waits for the one before it, so notes come
+    out in the order the meetings ended and two Whisper models never sit on the
+    GPU together.
+    """
+
+    audio_path: Path | None
+    previous: threading.Event | None
+    done: threading.Event = field(default_factory=threading.Event)
+    stage: str = ""
 
 
 class PipelineController:
@@ -48,7 +100,15 @@ class PipelineController:
 
         self._lock = threading.Lock()
         self._state = PipelineState.IDLE
-        self._processing_stage = ""  # "" | "transcribing" | "summarizing" | "writing"
+        # Recordings being turned into notes, oldest first. Separate from the
+        # recorder on purpose: a meeting that starts while the last one is
+        # still being summarised must not be lost to it.
+        self._jobs: list[_Job] = []
+        # Cleared while a recorder is closing its audio streams. Opening a new
+        # one in that window is two PortAudio engines tearing at each other,
+        # the shape that corrupted the heap on 10 Dec.
+        self._recorder_released = threading.Event()
+        self._recorder_released.set()
         self._recorder: Recorder | None = None
         self._active_event: CalendarEvent | None = None
         self._active_metadata: MeetingMetadata | None = None
@@ -57,7 +117,46 @@ class PipelineController:
         self._last_summary_markdown = ""
         self._last_meeting_title = ""
         self._last_error: str | None = None
+        self._last_channel_levels: str = ""
         self._end_prompted = False
+        self._health_warned = False
+        self._recording_started_at: float | None = None
+        self._active_recording_path: Path | None = None
+        self._reminded_minutes = 0
+        # State-change listeners run on their own thread. The tray listener
+        # touches pystray, and on Windows that call waits for the tray's own
+        # event loop: called inline it froze the caller, and the caller was
+        # holding `self._lock`, so `state` and the whole panel froze with it.
+        # Measured on 28 Dec: with the tray on, POST /api/recording/toggle timed
+        # out after 5,8 s and GET /api/status stopped answering; the same daemon
+        # with --no-tray answered in 2,6 s.
+        self._state_events: queue.Queue[PipelineState] = queue.Queue()
+        self._state_notifier: threading.Thread | None = None
+
+    def _ensure_state_notifier(self) -> None:
+        if self._state_notifier is not None and self._state_notifier.is_alive():
+            return
+        self._state_notifier = threading.Thread(
+            target=self._state_notify_loop, name="zabit-state-notify", daemon=True
+        )
+        self._state_notifier.start()
+
+    def _state_notify_loop(self) -> None:
+        while True:
+            new_state = self._state_events.get()
+            listener = self._on_state_change
+            if listener is None:
+                continue
+            try:
+                listener(new_state)
+            except Exception:
+                pass
+
+    def drain_state_events(self, timeout: float = 2.0) -> None:
+        """Wait until queued state notifications have been delivered (tests)."""
+        deadline = time.monotonic() + timeout
+        while not self._state_events.empty() and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     @property
     def state(self) -> PipelineState:
@@ -66,8 +165,24 @@ class PipelineController:
 
     @property
     def processing_stage(self) -> str:
+        """Stage of the oldest job: "" | "transcribing" | "summarizing" | "writing"."""
         with self._lock:
-            return self._processing_stage
+            return self._jobs[0].stage if self._jobs else ""
+
+    @property
+    def processing_count(self) -> int:
+        """Recordings still being processed, also while another one records."""
+        with self._lock:
+            return len(self._jobs)
+
+    @property
+    def busy_recording_paths(self) -> list[Path]:
+        """Every WAV this pipeline holds: the live one and those in the queue."""
+        with self._lock:
+            yollar = [j.audio_path for j in self._jobs if j.audio_path is not None]
+            if self._state == PipelineState.RECORDING and self._active_recording_path:
+                yollar.append(self._active_recording_path)
+            return yollar
 
     @property
     def live_notes(self) -> str:
@@ -112,17 +227,89 @@ class PipelineController:
             return self._last_report
 
     @property
+    def active_recording_path(self) -> Path | None:
+        """The WAV this pipeline is recording into, or still summarising from.
+
+        The orphan scan needs it. Measured on 28 Dec: `zb durum` reported the
+        meeting being recorded at that moment as "1 unprocessed recording",
+        because a recording in progress has no transcript yet by definition.
+        Freshness cannot stand in for this: NTFS writes the modified timestamp
+        lazily, and the live file's stamp was eleven minutes behind.
+        """
+        with self._lock:
+            if self._state == PipelineState.RECORDING:
+                return self._active_recording_path
+            return self._jobs[0].audio_path if self._jobs else None
+
+    @property
+    def channel_meters(self) -> dict[str, dict[str, float | bool]]:
+        """Live per-channel numbers while recording; empty otherwise."""
+        with self._lock:
+            durum = self._state
+            kaydedici = self._recorder
+        if durum != PipelineState.RECORDING or kaydedici is None:
+            return {}
+        # Outside the lock, like last_channel_levels: this touches the recorder.
+        try:
+            return channel_meters(kaydedici)
+        except Exception:
+            return {}
+
+    @property
+    def last_channel_levels(self) -> str:
+        """Channel levels: live while recording, otherwise the last recording's.
+
+        Reported live because that is when the answer is worth something. The
+        recorder has kept running peaks all along, but they only left the
+        process at stop(): on 10 Dec half of an 83-minute meeting was lost to a
+        channel nobody could see, and on 28 Dec a live meeting recorded its own
+        side at -60 dBFS with nothing saying so until it ended.
+        """
+        with self._lock:
+            durum = self._state
+            kaydedici = self._recorder
+            son = self._last_channel_levels
+        # Read outside the lock: this touches the recorder, and the tray
+        # deadlock was exactly a foreign call made while holding it.
+        if durum == PipelineState.RECORDING and kaydedici is not None:
+            try:
+                canli = describe_channel_levels(kaydedici)
+            except Exception:
+                canli = ""
+            if canli:
+                return canli
+        return son
+
+    @property
     def last_error(self) -> str | None:
         with self._lock:
             return self._last_error
 
     def _set_state(self, new_state: PipelineState) -> None:
         self._state = new_state
-        if self._on_state_change:
-            try:
-                self._on_state_change(new_state)
-            except Exception:
-                pass
+        if self._on_state_change is None:
+            return
+        # Never call the listener inline: this runs under `self._lock`.
+        self._ensure_state_notifier()
+        self._state_events.put(new_state)
+
+    def _add_job(self, audio_path: Path | None, stage: str) -> _Job:
+        """Queue a job behind the ones already running. Call with the lock held."""
+        job = _Job(
+            audio_path=audio_path,
+            previous=self._jobs[-1].done if self._jobs else None,
+            stage=stage,
+        )
+        self._jobs.append(job)
+        return job
+
+    def _finish_job(self, job: _Job) -> None:
+        with self._lock:
+            self._jobs.remove(job)
+            # A recording that started meanwhile owns the state.
+            if self._state != PipelineState.RECORDING and not self._jobs:
+                self._set_state(PipelineState.IDLE)
+        job.done.set()
 
     def _default_transcribe(
         self,
@@ -153,6 +340,7 @@ class PipelineController:
             self_name=self.cfg.general.self_name,
             known_projects=known_projects,
             language=self.cfg.general.language,
+            avoid_em_dash=self.cfg.vault.avoid_em_dash,
             offline=self.cfg.is_offline,
         )
 
@@ -178,18 +366,30 @@ class PipelineController:
         event: CalendarEvent | None = None,
         title: str | None = None,
     ) -> bool:
-        """Start recording if currently idle. Returns True if started."""
+        """Start recording unless one is running. Returns True if started.
+
+        A previous recording may still be processing: that is not a reason to
+        miss the next meeting. Measured on 28 Dec: an 88-minute recording took
+        seven minutes to become a note, and nothing could be recorded meanwhile.
+        """
+        if not self._recorder_released.wait(timeout=15.0):
+            raise RuntimeError("Önceki kaydın ses aygıtları hâlâ kapanıyor; birkaç saniye sonra tekrar dene.")
         with self._lock:
-            if self._state != PipelineState.IDLE:
+            # Checked again under the lock: another stop may have begun between
+            # the wait and here.
+            if self._state == PipelineState.RECORDING or not self._recorder_released.is_set():
                 return False
 
             check_recorder_allowed(self.cfg)
             rec = self._recorder_factory(self.cfg)
             meeting_title = (event.title if event else title) or "Manuel Toplantı"
-            out_path = default_recording_path(meeting_title, ext=".wav")
+            out_path = default_recording_path(
+                meeting_title, ext=".wav", data_dir=self.cfg.resolve_data_dir()
+            )
             session = rec.start(out_path)
 
             self._recorder = rec
+            self._active_recording_path = out_path
             self._active_event = event
             self._active_metadata = MeetingMetadata(
                 title=meeting_title,
@@ -198,9 +398,11 @@ class PipelineController:
                 description=event.description if event else "",
             )
             self._end_prompted = False
+            self._health_warned = False
+            self._recording_started_at = time.monotonic()
+            self._reminded_minutes = 0
             self._last_error = None
             self._live_notes = ""
-            self._processing_stage = ""
             self._set_state(PipelineState.RECORDING)
 
         self.notifier.info("Kayıt Başladı", f"{meeting_title} ({session.backend})")
@@ -233,15 +435,42 @@ class PipelineController:
                 date=date.today().isoformat(),
             )
             metadata.user_notes = self._live_notes.strip()
+            # Cleared here and not when the job ends: by then the notes may
+            # belong to the next meeting.
+            self._live_notes = ""
             self._recorder = None
             self._active_event = None
             self._active_metadata = None
-            self._processing_stage = "transcribing"
+            self._recorder_released.clear()
+            job = self._add_job(self._active_recording_path, "transcribing")
+            self._active_recording_path = None
             self._set_state(PipelineState.PROCESSING)
 
         def _worker() -> None:
             try:
-                audio_path = rec.stop()
+                # Before waiting for a turn: the microphone has to be let go of
+                # now, whatever is still queued in front of this job.
+                try:
+                    audio_path = rec.stop()
+                finally:
+                    self._recorder_released.set()
+                with self._lock:
+                    job.audio_path = audio_path
+                levels = describe_channel_levels(rec)
+                with self._lock:
+                    self._last_channel_levels = levels
+                if levels and "[UYARI]" in levels:
+                    # A silent channel is invisible in the file itself: same size,
+                    # same duration, just missing one side of the meeting. Say it
+                    # now, and put it in the note so the note explains itself.
+                    self.notifier.info("Kayıt Uyarısı", levels.split("\n")[-1][:200])
+                    metadata.user_notes = (
+                        f"{metadata.user_notes}\n\n{levels}".strip()
+                        if metadata.user_notes
+                        else levels
+                    )
+                if job.previous is not None:
+                    job.previous.wait()
                 resolved = self.cfg.resolve_whisper()
                 segments = self._transcribe_fn(
                     resolved,
@@ -250,23 +479,27 @@ class PipelineController:
                     self.cfg.general.self_name,
                 )
                 transcript = format_transcript(segments)
+                # The cache is written before the empty check, and for an empty
+                # result too. Measured on 28 Dec: a recording of an empty room
+                # transcribed to nothing, so no cache file was written, and the
+                # orphan scan kept reporting it as "1 unprocessed recording"
+                # forever; `zb kurtar` would transcribe it again and fail again.
+                # A transcript that was produced and came out empty is a result,
+                # not a missing step.
+                # Empty on purpose when nothing was said: a placeholder line
+                # would read as a real transcript on the next run.
+                datastore.write_transcript(audio_path, transcript, self.cfg.resolve_data_dir())
+
                 if not transcript.strip():
                     raise RuntimeError("Transkript boş çıktı; ses kaydı konuşma içermiyor olabilir.")
 
-                # Cache raw transcript right next to the audio file so Whisper never has to re-run
-                transcript_cache = audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
-                try:
-                    transcript_cache.write_text(transcript, encoding="utf-8")
-                except OSError:
-                    pass
-
                 with self._lock:
-                    self._processing_stage = "summarizing"
+                    job.stage = "summarizing"
                 known_projects = list_vault_projects(self.cfg.vault)
                 summary = self._summarize_fn(transcript, metadata, known_projects)
 
                 with self._lock:
-                    self._processing_stage = "writing"
+                    job.stage = "writing"
                 report = write_to_vault(
                     self.cfg.vault,
                     metadata,
@@ -275,11 +508,27 @@ class PipelineController:
                     language=self.cfg.general.language,
                     do_sync=False if self.cfg.is_offline else None,
                 )
-
-                cleanup_old_recordings(
-                    default_data_dir() / "recordings",
-                    self.cfg.recorder.retention_days,
+                # A dated copy next to the run's other artefacts: the vault is
+                # the note's home, but a note moved, renamed or edited by hand
+                # can no longer be compared against what was produced.
+                datastore.write_summary_copy(
+                    self.cfg.resolve_data_dir(),
+                    title=metadata.title,
+                    markdown=summary.summary_markdown,
+                    note_path=report.note_path,
                 )
+                # Which meeting ended up in which note is the question the log
+                # is asked weeks later, when the note has been renamed or moved.
+                datastore.append_log(
+                    self.cfg.resolve_data_dir(),
+                    f"not yazildi: {metadata.title} -> {report.note_path}",
+                )
+
+                kayitlar = self.cfg.data_subdir(datastore.RECORDINGS)
+                cleanup_old_recordings(kayitlar, self.cfg.recorder.retention_days)
+                # Independent of retention_days: an empty extra-output file is
+                # never worth keeping, not even for a day.
+                discard_empty_side_files(kayitlar, in_use=self.busy_recording_paths)
 
                 with self._lock:
                     self._last_report = report
@@ -291,15 +540,13 @@ class PipelineController:
                     "Toplantı Notu Hazır",
                     f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
                 )
+                self.surface_note(report.note_path)
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
-                with self._lock:
-                    self._processing_stage = ""
-                    self._live_notes = ""
-                    self._set_state(PipelineState.IDLE)
+                self._finish_job(job)
 
         if background:
             thread = threading.Thread(target=_worker, daemon=True)
@@ -308,6 +555,57 @@ class PipelineController:
 
         _worker()
         return None
+
+    @property
+    def recording_elapsed_minutes(self) -> float:
+        """Minutes the current recording has been running; 0.0 when not recording."""
+        with self._lock:
+            if self._state != PipelineState.RECORDING or self._recording_started_at is None:
+                return 0.0
+            return (time.monotonic() - self._recording_started_at) / 60.0
+
+    def mark_recording_reminder(self, minute: int) -> bool:
+        """Record that the N-minute reminder went out; False if it already had."""
+        with self._lock:
+            if self._state != PipelineState.RECORDING or minute <= self._reminded_minutes:
+                return False
+            self._reminded_minutes = minute
+            return True
+
+    def check_recording_health(self) -> str | None:
+        """Warn once if the running recording has stopped reaching the file.
+
+        The daemon polls this. Without it the only report of a dead capture arm
+        arrives at stop() -- which, in an unattended recording, is exactly the
+        moment the meeting is already over and gone.
+        """
+        with self._lock:
+            if self._state != PipelineState.RECORDING or self._recorder is None:
+                return None
+            if self._health_warned:
+                return None
+            rec = self._recorder
+        problem = getattr(rec, "health_problem", None)
+        if not problem:
+            return None
+        with self._lock:
+            self._health_warned = True
+        self.notifier.info("Kayit Sorunu", str(problem)[:200])
+        return str(problem)
+
+    def surface_note(self, note_path: Path) -> bool:
+        """Open the finished note in the default app, if configured to.
+
+        A toast is gone in five seconds, and the point of the daemon is that the
+        summary is waiting when the meeting ends -- not that a notification once
+        said it existed. Opening is best effort: the note is already written and
+        the tasks are already queued when this runs, so a failure here is
+        printed and swallowed instead of being reported as a pipeline failure.
+        """
+        mode = (self.cfg.general.surface_when_ready or "note").strip().lower()
+        if mode != "note":
+            return False
+        return open_document(note_path)
 
     def reprocess_recording(
         self,
@@ -320,6 +618,7 @@ class PipelineController:
         with self._lock:
             if self._state != PipelineState.IDLE:
                 return None
+            job = self._add_job(audio_path, "transcribing")
             self._set_state(PipelineState.PROCESSING)
 
         metadata = MeetingMetadata(
@@ -329,7 +628,7 @@ class PipelineController:
 
         def _worker() -> None:
             try:
-                transcript_cache = audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
+                transcript_cache = datastore.transcript_path(audio_path, self.cfg.resolve_data_dir())
                 if transcript_cache.exists():
                     transcript = transcript_cache.read_text(encoding="utf-8")
                 else:
@@ -341,15 +640,21 @@ class PipelineController:
                         self.cfg.general.self_name,
                     )
                     transcript = format_transcript(segments)
-                    if transcript.strip():
-                        try:
-                            transcript_cache.write_text(transcript, encoding="utf-8")
-                        except OSError:
-                            pass
+                    # Written for an empty result too, for the same reason as
+                    # in stop_and_process: without it `zb kurtar` transcribes
+                    # the same silent recording again on every run and the
+                    # orphan scan never stops reporting it. The file stays
+                    # empty on purpose: a placeholder line would come back as a
+                    # non-empty transcript on the next run and be summarised.
+                    datastore.write_transcript(
+                        audio_path, transcript, self.cfg.resolve_data_dir()
+                    )
 
                 if not transcript.strip():
                     raise RuntimeError("Transkript boş çıktı.")
 
+                with self._lock:
+                    job.stage = "summarizing"
                 known_projects = list_vault_projects(self.cfg.vault)
                 summary = self._summarize_fn(transcript, metadata, known_projects)
                 report = write_to_vault(
@@ -359,6 +664,21 @@ class PipelineController:
                     transcript,
                     language=self.cfg.general.language,
                     do_sync=False if self.cfg.is_offline else None,
+                )
+                # A dated copy next to the run's other artefacts: the vault is
+                # the note's home, but a note moved, renamed or edited by hand
+                # can no longer be compared against what was produced.
+                datastore.write_summary_copy(
+                    self.cfg.resolve_data_dir(),
+                    title=metadata.title,
+                    markdown=summary.summary_markdown,
+                    note_path=report.note_path,
+                )
+                # Which meeting ended up in which note is the question the log
+                # is asked weeks later, when the note has been renamed or moved.
+                datastore.append_log(
+                    self.cfg.resolve_data_dir(),
+                    f"not yazildi: {metadata.title} -> {report.note_path}",
                 )
 
                 with self._lock:
@@ -371,13 +691,13 @@ class PipelineController:
                     "Toplantı Notu Hazır",
                     f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
                 )
+                self.surface_note(report.note_path)
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
-                with self._lock:
-                    self._set_state(PipelineState.IDLE)
+                self._finish_job(job)
 
         if background:
             thread = threading.Thread(target=_worker, daemon=True)

@@ -53,9 +53,14 @@ Issues = "https://github.com/Metrohan/Zabit/issues"
 [project.optional-dependencies]
 cpu = [
     "faster-whisper>=1.1.0",
+    # faster-whisper asks for `av>=11` with no upper bound, and PyAV 19 removed
+    # the `metadata_errors` argument its decode_audio() passes. A fresh install
+    # therefore pulls a PyAV that raises TypeError on the first transcription.
+    "av<19",
 ]
 cuda = [
     "faster-whisper>=1.1.0",
+    "av<19",
     "nvidia-cublas-cu12",
     "nvidia-cudnn-cu12",
 ]

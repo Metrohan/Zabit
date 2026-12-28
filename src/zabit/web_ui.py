@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 from http import HTTPStatus
@@ -14,6 +16,7 @@ from typing import Any, Callable
 
 from zabit.audio_devices import list_audio_devices, measure_audio_level
 from zabit.calendar_watcher import authenticate_google_calendar
+from zabit import datastore
 from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import HardwareReport, detect_hardware
@@ -24,6 +27,35 @@ from zabit.web_page import render_dashboard_html
 
 # Panel /api/status'u 2,5 saniyede bir cagiriyor; donanim o hizda degismez.
 HARDWARE_CACHE_SECONDS = 30.0
+
+
+# How much of an unwanted request body is read before the connection is let
+# go: enough to cover the panel's own requests, far below the 256 KiB the JSON
+# reader accepts, so a huge body is refused rather than absorbed.
+_MAX_DRAIN_BYTES = 1024 * 1024
+
+
+class _SingleInstanceHTTPServer(ThreadingHTTPServer):
+    """HTTP server that refuses to share its port with a second daemon.
+
+    On Windows SO_REUSEADDR does not mean "reuse a port in TIME_WAIT", it means
+    "let another socket bind the same port", so a second `zabit daemon` came up
+    without an error and both processes listened on 8765. Requests then landed
+    on whichever the OS picked: measured on 28 Dec with four daemons alive,
+    GET /api/status answered from none of them and toggle was refused with a
+    stale CSRF token from runtime.json. POSIX keeps the reuse it needs for a
+    quick restart.
+    """
+
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:  # pragma: no cover - exercised by the OS
+        if os.name == "nt":
+            with contextlib.suppress(OSError, AttributeError):
+                self.socket.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1  # type: ignore[attr-defined]
+                )
+        super().server_bind()
 
 
 class WebUIServer:
@@ -38,16 +70,23 @@ class WebUIServer:
         host: str = "127.0.0.1",
         port: int = 8765,
         auth_fn: Callable[[Path, Path], Any] = authenticate_google_calendar,
+        daemon: Any = None,
     ) -> None:
         if host not in ("127.0.0.1", "localhost"):
             raise ValueError("Web UI güvenlik gereği yalnızca 127.0.0.1 üzerinde dinleyebilir.")
         self.controller = controller
         self.config_path = config_path or default_config_path()
-        self.recordings_dir = recordings_dir or (default_data_dir() / "recordings")
+        self.recordings_dir = recordings_dir or (
+            controller.cfg.resolve_data_dir() / "recordings"
+        )
         self.host = host
         self.port = port
         self._auth_fn = auth_fn
+        self.daemon = daemon
         self.csrf_token = secrets.token_urlsafe(24)
+        # Not a secret, unlike the token: a page compares it with the one it was
+        # rendered with, and a difference means the page is from another run.
+        self.instance_id = secrets.token_hex(8)
 
         self._auth_lock = threading.Lock()
         self._auth_in_progress = False
@@ -93,12 +132,37 @@ class WebUIServer:
             auth_error = self._auth_error
 
         last_rep = self.controller.last_report
+        watch: dict[str, Any] | None = None
+        if self.daemon is not None:
+            last = float(getattr(self.daemon, "last_call_check", 0.0) or 0.0)
+            watch = {
+                "checks": int(getattr(self.daemon, "call_checks", 0)),
+                "seconds_since_check": round(time.time() - last, 1) if last else None,
+                "seen_apps": list(getattr(self.daemon, "last_seen_apps", [])),
+            }
         return {
+            "instance_id": self.instance_id,
+            "call_watch": watch,
             "state": self.controller.state.value,
             "processing_stage": self.controller.processing_stage,
+            # Can be above zero while "state" is "recording": the last meeting
+            # is still being summarised while this one records.
+            "processing_count": self.controller.processing_count,
             "live_notes": self.controller.live_notes,
             "privacy": privacy_status(cfg),
             "last_error": self.controller.last_error,
+            "channel_levels": self.controller.last_channel_levels,
+            # Numbers for the live meter, from the same two measurements the
+            # text report uses, so the bar and the sentence cannot disagree.
+            "channel_meters": self.controller.channel_meters,
+            # The shell's orphan scan needs to know which file is live, or it
+            # reports the meeting being recorded as an unprocessed recording.
+            "active_recording": (
+                str(self.controller.active_recording_path)
+                if self.controller.active_recording_path is not None
+                else None
+            ),
+            "busy_recordings": [str(p) for p in self.controller.busy_recording_paths],
             "last_summary_markdown": self.controller.last_summary_markdown,
             "last_share_text": self.controller.last_share_text,
             "last_report": (
@@ -196,6 +260,18 @@ class WebUIServer:
                     "save_draft_on_failure": cfg.claude.save_draft_on_failure,
                 },
             },
+        }
+
+    def build_levels_payload(self) -> dict[str, Any]:
+        """The meter alone, cheap enough to be asked several times a second.
+
+        The full status walks the hardware report and the whole configuration;
+        a bar that follows a voice cannot wait 2.5 seconds between readings.
+        """
+        return {
+            "instance_id": self.instance_id,
+            "state": self.controller.state.value,
+            "channel_meters": self.controller.channel_meters,
         }
 
     def apply_config_update(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -382,7 +458,7 @@ class WebUIServer:
         entries.sort(key=lambda pair: pair[0], reverse=True)
         out: list[dict[str, Any]] = []
         for mtime, path in entries[:limit]:
-            cache = path.with_suffix(path.suffix + ".transcript.txt")
+            cache = datastore.transcript_path(path, self.controller.cfg.resolve_data_dir())
             out.append(
                 {
                     "filename": path.name,
@@ -413,7 +489,47 @@ class WebUIServer:
             def log_message(self, _format: str, *_args: Any) -> None:  # pragma: no cover - quiet server
                 return
 
+            # Set once this request's body has been read, so draining it a
+            # second time cannot swallow the next request on the connection.
+            _body_read = False
+
+            def handle_one_request(self) -> None:  # pragma: no cover - per-request reset
+                self._body_read = False
+                super().handle_one_request()
+
+            def _drain_request_body(self) -> None:
+                """Read and discard a request body nobody asked for.
+
+                A reply written while the request body still sits unread in the
+                socket makes the kernel send RST instead of FIN when the
+                connection closes, and the client loses the reply it was in the
+                middle of reading. Measured on 28 Dec: a CSRF rejection whose
+                request carried a body failed five times in forty with
+                `WinError 10053`, and the same rejection with an empty body
+                failed none in forty. The user-visible cost is not the test: a
+                panel holding a stale token got a transport error instead of
+                "Geçersiz CSRF token", which is exactly when the message is
+                needed.
+                """
+                if self._body_read:
+                    return
+                self._body_read = True
+                try:
+                    kalan = int(self.headers.get("Content-Length", "0") or 0)
+                except ValueError:
+                    return
+                # A cap, because a rejected request is not owed unlimited
+                # reading; past it the connection closes hard, which is the
+                # right answer to a body that large.
+                kalan = min(kalan, _MAX_DRAIN_BYTES)
+                while kalan > 0:
+                    parca = self.rfile.read(min(65536, kalan))
+                    if not parca:
+                        break
+                    kalan -= len(parca)
+
             def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+                self._drain_request_body()
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -443,6 +559,7 @@ class WebUIServer:
                     return {}
                 if length > 256 * 1024:
                     raise ValueError("İstek gövdesi çok büyük.")
+                self._body_read = True
                 raw = self.rfile.read(length).decode("utf-8")
                 data = json.loads(raw) if raw.strip() else {}
                 if not isinstance(data, dict):
@@ -451,7 +568,9 @@ class WebUIServer:
 
             def do_GET(self) -> None:
                 if self.path in ("/", "/index.html"):
-                    html = render_dashboard_html(server_ref.csrf_token).encode("utf-8")
+                    html = render_dashboard_html(
+                        server_ref.csrf_token, server_ref.instance_id
+                    ).encode("utf-8")
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(html)))
@@ -462,6 +581,10 @@ class WebUIServer:
 
                 if self.path == "/api/status":
                     self._send_json(HTTPStatus.OK, server_ref.build_status_payload())
+                    return
+
+                if self.path == "/api/levels":
+                    self._send_json(HTTPStatus.OK, server_ref.build_levels_payload())
                     return
 
                 if self.path == "/api/recordings":
@@ -500,7 +623,7 @@ class WebUIServer:
                         title = str(body.get("title", "")).strip() or None
                         started = server_ref.controller.start_recording(title=title)
                         if not started:
-                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt veya işleme zaten aktif."})
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt zaten sürüyor."})
                             return
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
@@ -509,17 +632,16 @@ class WebUIServer:
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
                     if self.path == "/api/recording/toggle":
-                        st = server_ref.controller.state
-                        if st == PipelineState.IDLE:
-                            title = str(body.get("title", "")).strip() or None
-                            server_ref.controller.start_recording(title=title)
-                            self._send_json(HTTPStatus.OK, {"action": "started"})
-                            return
-                        if st == PipelineState.RECORDING:
+                        if server_ref.controller.state == PipelineState.RECORDING:
                             server_ref.controller.stop_and_process(background=True)
                             self._send_json(HTTPStatus.OK, {"action": "stopped"})
                             return
-                        self._send_json(HTTPStatus.CONFLICT, {"error": "İşleme devam ediyor."})
+                        # Idle, or still summarising the last meeting: both can record.
+                        title = str(body.get("title", "")).strip() or None
+                        if not server_ref.controller.start_recording(title=title):
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt başlatılamadı, tekrar dene."})
+                            return
+                        self._send_json(HTTPStatus.OK, {"action": "started"})
                         return
                     if self.path == "/api/notes":
                         server_ref.controller.set_live_notes(str(body.get("notes", "")))
@@ -554,14 +676,26 @@ class WebUIServer:
         """Start the HTTP server on a background daemon thread and return its URL."""
         if self._httpd is not None:
             return self.url
-        self._httpd = ThreadingHTTPServer((self.host, self.port), self._make_handler())
+        try:
+            self._httpd = _SingleInstanceHTTPServer((self.host, self.port), self._make_handler())
+        except OSError as exc:
+            raise RuntimeError(
+                f"{self.host}:{self.port} zaten dinleniyor: başka bir zabit daemon/ui çalışıyor olabilir. "
+                "Çalışanı kullan ya da kapat; ikinci bir kopya portu paylaşıp istekleri böler."
+            ) from exc
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
         try:
             rt = self._runtime_file()
             rt.parent.mkdir(parents=True, exist_ok=True)
             rt.write_text(
-                json.dumps({"url": self.url.rstrip("/"), "csrf": self.csrf_token}),
+                json.dumps(
+                    {
+                        "url": self.url.rstrip("/"),
+                        "csrf": self.csrf_token,
+                        "pid": os.getpid(),
+                    }
+                ),
                 encoding="utf-8",
             )
             os.chmod(rt, 0o600)

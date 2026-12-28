@@ -10,6 +10,7 @@ from typing import Protocol
 
 from zabit.models import Segment
 from zabit import _proc
+from zabit._tools import find_tool
 
 
 class Transcriber(Protocol):
@@ -65,7 +66,7 @@ def merge_channel_segments(
 
 def probe_audio_channels(audio_path: Path) -> int:
     """Return channel count of the first audio stream via ffprobe (defaults to 1)."""
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = find_tool("ffprobe")
     if not ffprobe:
         return 1
     proc = _proc.run(
@@ -95,7 +96,7 @@ def probe_audio_channels(audio_path: Path) -> int:
 
 def extract_mono_channel(audio_path: Path, channel_index: int, output_wav: Path) -> Path:
     """Extract a single channel (0=left, 1=right) into a 16 kHz mono WAV for Whisper."""
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_tool("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg bulunamadı; çift kanal ayrıştırma için ffmpeg gerekir.")
     pan_expr = "mono|c0=FL" if channel_index == 0 else "mono|c0=FR"
@@ -138,7 +139,7 @@ def transcribe_audio(
         raise FileNotFoundError(f"Ses dosyası bulunamadı: {audio_path}")
 
     channels = probe_audio_channels(audio_path) if dual_channel else 1
-    if dual_channel and channels == 2 and shutil.which("ffmpeg"):
+    if dual_channel and channels == 2 and find_tool("ffmpeg"):
         with tempfile.TemporaryDirectory(prefix="mp_ch_") as tmp:
             tmp_dir = Path(tmp)
             left_wav = extract_mono_channel(audio_path, 0, tmp_dir / "left.wav")

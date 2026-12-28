@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 import webbrowser
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Sequence
 
 from zabit.calendar_watcher import authenticate_google_calendar
+from zabit import datastore
 from zabit.config import (
     WHISPER_PROFILES,
     AppConfig,
@@ -24,7 +26,7 @@ from zabit.desktop_app import open_app_window, toggle_running_daemon
 from zabit.hardware import detect_hardware
 from zabit.models import MeetingMetadata
 from zabit.privacy import check_recorder_allowed, privacy_status
-from zabit.recorders import create_recorder, default_recording_path
+from zabit.recorders import create_recorder, default_recording_path, describe_channel_levels
 from zabit.recorders.linux_pipewire import detect_linux_audio_sources
 from zabit.summarizer import summarize_with_fallback
 from zabit.transcribers import (
@@ -150,7 +152,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
         print("[privacy] --backend api ignored in offline mode; using local Whisper.")
     _print_privacy(cfg)
     resolved = cfg.resolve_whisper()
-    transcript_cache = audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
+    transcript_cache = datastore.transcript_path(audio_path, cfg.resolve_data_dir())
     if transcript_cache.exists() and not getattr(args, "retranscribe", False):
         print(f"[1/3] Önbellekteki transkript kullanılıyor: {transcript_cache}")
         transcript_text = transcript_cache.read_text(encoding="utf-8")
@@ -172,11 +174,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
         )
         transcript_text = format_transcript(segments)
         seg_count_label = f"{len(segments)} segment"
-        if transcript_text.strip():
-            try:
-                transcript_cache.write_text(transcript_text, encoding="utf-8")
-            except OSError:
-                pass
+        datastore.write_transcript(audio_path, transcript_text, cfg.resolve_data_dir())
 
     if not transcript_text.strip():
         print("Uyarı: Ses dosyasında konuşma metni bulunamadı.", file=sys.stderr)
@@ -247,9 +245,22 @@ def _cmd_record(args: argparse.Namespace) -> int:
         return 1
     _print_privacy(cfg)
     recorder = create_recorder(cfg.recorder)
-    out_path = Path(args.output).expanduser() if args.output else default_recording_path(args.title, ext=".wav")
+    out_path = (
+        Path(args.output).expanduser()
+        if args.output
+        else default_recording_path(args.title, ext=".wav", data_dir=cfg.resolve_data_dir())
+    )
     session = recorder.start(out_path)
     print(f"Kayıt başladı: backend={session.backend}, kanal={session.channels}, hedef={session.output_path}")
+    mic_name = getattr(recorder, "selected_mic", None)
+    loopback_name = getattr(recorder, "selected_loopback", None)
+    if mic_name or loopback_name:
+        print(f"      Mikrofon    : {mic_name or '(varsayılan)'}")
+        print(f"      Sistem sesi : {loopback_name or '(varsayılan)'}")
+    for name, side in (getattr(recorder, "side_files", None) or {}).items():
+        print(f"      Ek cikis    : {name} -> {side.name}")
+    for name, why in (getattr(recorder, "skipped_loopbacks", None) or {}).items():
+        print(f"      [ATLANDI]   : {name} ({why})")
 
     try:
         if args.duration and args.duration > 0:
@@ -264,6 +275,9 @@ def _cmd_record(args: argparse.Namespace) -> int:
     final_path = recorder.stop()
     size_kb = final_path.stat().st_size / 1024
     print(f"Kayıt durduruldu: {final_path} ({size_kb:.1f} KB)")
+    levels = describe_channel_levels(recorder)
+    if levels:
+        print(levels)
 
     if args.process:
         args.audio = str(final_path)
@@ -298,7 +312,14 @@ def _cmd_daemon(args: argparse.Namespace) -> int:
 
     _print_privacy(cfg)
     daemon = MeetingDaemon(cfg, config_path=cfg_path)
-    daemon.run(with_tray=not args.no_tray, with_ui=not args.no_ui, ui_port=args.port)
+    try:
+        daemon.run(with_tray=not args.no_tray, with_ui=not args.no_ui, ui_port=args.port)
+    except RuntimeError as exc:
+        # A second daemon on a taken port is an ordinary answer, not a crash:
+        # measured 28 Dec, it printed a traceback at the person who typed a
+        # command twice.
+        print(f"[zabit] {exc}")
+        return 1
     return 0
 
 
@@ -308,7 +329,13 @@ def _cmd_ui(args: argparse.Namespace) -> int:
     _print_privacy(cfg)
     controller = PipelineController(cfg)
     server = WebUIServer(controller, config_path=cfg_path, port=args.port)
-    url = server.start()
+    try:
+        url = server.start()
+    except RuntimeError as exc:
+        # Same answer as for a second daemon: the port being taken usually means
+        # the panel the person wants is already running on it.
+        print(f"[zabit] {exc}")
+        return 1
     print(f"Kontrol paneli hazır: {url} (çıkmak için Ctrl+C)")
     if not args.no_browser:
         mode = open_app_window(url, force_browser_tab=bool(args.browser_tab))
@@ -325,6 +352,14 @@ def _cmd_toggle(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config).expanduser() if args.config else default_config_path()
     action = toggle_running_daemon(cfg_path.parent, title=args.title)
     print(f"zabit toggle: {action}")
+    # The start and the stop are the two moments the log is actually asked
+    # about afterwards ("when did this meeting begin?"), and neither leaves a
+    # trace anywhere else: the console scrolls away and the note only carries
+    # the summariser's own timestamps.
+    with contextlib.suppress(Exception):
+        cfg = load_config(cfg_path)
+        baslik = f" ({args.title})" if getattr(args, "title", None) else ""
+        datastore.append_log(cfg.resolve_data_dir(), f"toggle: {action}{baslik}")
     return 0
 
 

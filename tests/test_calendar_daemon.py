@@ -1,5 +1,6 @@
 """Tests for Google Calendar event filtering, PipelineController, and MeetingDaemon."""
 
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -167,7 +168,16 @@ def test_daemon_poll_prompts_starts_stops_and_writes_vault(tmp_path: Path):
     assert controller.last_report is not None
     assert controller.last_report.note_path.exists()
     assert controller.last_report.tasks_added == 1
-    assert wav.with_suffix(".wav.transcript.txt").exists()
+    # The transcript moved into the data directory's transcripts/ folder on
+    # 28 Dec; datastore resolves either layout, so this assertion holds for a
+    # recordings folder written by an older version too.
+    from zabit import datastore
+
+    assert datastore.transcript_path(wav, cfg.resolve_data_dir()).exists()
+    # Listeners run on their own thread, so the last state may still be on its way.
+    deadline = time.monotonic() + 5
+    while len(states) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert states == [PipelineState.RECORDING, PipelineState.PROCESSING, PipelineState.IDLE]
 
 

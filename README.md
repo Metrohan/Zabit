@@ -136,6 +136,42 @@ zabit process meeting.mp4 --title "Weekly Sync" --dry-run
 - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
 - **Windows (Startup shortcut, windowless `pythonw.exe`):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
 
+### 5. One-Word Recording from the Terminal (Windows)
+
+```powershell
+pwsh -File scripts\install-windows-shell.ps1 -Alias zb
+```
+
+Writes your machine-specific values to `.env` (git-ignored), sets `ZABIT_HOME`, and
+adds a marked block to your PowerShell profile. In a new shell:
+
+```
+zb                 # start recording (type it again to stop and summarise)
+zb "Weekly Sync"   # start with a title
+zb durum           # state, stage, channel levels, unprocessed recordings
+zb kurtar          # process a recording left behind by a dead daemon
+zb son             # open the latest meeting note
+zb panel           # open the local control panel
+zb kapat           # stop the background daemon
+```
+
+The first `zb` starts the daemon if none is running, so a recording survives the
+terminal that began it.
+
+### Recording Limits
+
+A recording nobody stops has no end of its own: the call watch only stops
+recordings it started, so one started by hand keeps growing at about 219 MB an
+hour. `[recorder] max_recording_minutes` (default 240, `0` disables) stops and
+summarises such a recording, and `remind_every_minutes` can notify you while it
+runs. Both are enforced inside the daemon, so they cover call recordings too.
+
+### Back-to-back meetings
+
+A new recording can start while the previous one is still being transcribed or
+summarised. Recordings are processed one at a time, in the order they ended, so
+only one Whisper model is on the GPU.
+
 ## Frequently Asked Questions (FAQ)
 
 - **Does a bot join my Google Meet, Zoom, or Microsoft Teams call?**

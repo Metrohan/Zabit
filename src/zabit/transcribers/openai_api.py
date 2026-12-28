@@ -14,6 +14,7 @@ from zabit.privacy import is_loopback_url
 
 from zabit.models import Segment
 from zabit import _proc
+from zabit._tools import find_tool
 
 MAX_SINGLE_UPLOAD_BYTES = 24 * 1024 * 1024  # 24 MB safe ceiling for OpenAI/Groq APIs
 
@@ -99,7 +100,7 @@ class OpenAIWhisperAPITranscriber:
         return []
 
     def _split_large_audio(self, audio_path: Path, tmp_dir: Path, chunk_seconds: int = 600) -> list[tuple[Path, float]]:
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_tool("ffmpeg")
         if not ffmpeg:
             raise RuntimeError("24 MB üstü ses dosyasını bölmek için ffmpeg gerekir.")
         pattern = str(tmp_dir / "chunk_%03d.mp3")

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from zabit.recorders.base import RecordingSession, default_recording_path
 from zabit import _proc
+from zabit._tools import find_tool
 
 
 def detect_linux_audio_sources() -> tuple[str | None, str | None]:
@@ -127,7 +128,7 @@ class LinuxPipeWireRecorder:
         if self.is_recording:
             raise RuntimeError("Kayıt zaten devam ediyor.")
 
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_tool("ffmpeg")
         if not ffmpeg:
             raise RuntimeError("ffmpeg bulunamadı; Linux ses kaydı için ffmpeg kurulu olmalı.")
 

@@ -23,6 +23,12 @@ obs_host = "127.0.0.1"
 obs_port = 4455
 obs_password = ""
 
+# A recording nobody stops has no end of its own: the call watch only stops the
+# recordings it started, so a hand-started one keeps growing (219 MB/h at 16 kHz
+# stereo). These two give that stop an owner. 0 disables each.
+max_recording_minutes = 240   # stop and summarise once a recording runs this long
+remind_every_minutes = 0      # notify every N minutes while recording (0 = never)
+
 [whisper]
 # "local" (faster-whisper) or "api" (OpenAI-compatible /audio/transcriptions)
 backend = "local"

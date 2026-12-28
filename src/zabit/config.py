@@ -81,6 +81,13 @@ def default_config_path() -> Path:
 class GeneralConfig:
     self_name: str = "Me"
     language: str = "en"
+    surface_when_ready: str = "note"  # "note" = open it | "notification" = toast only
+    # Where recordings, transcripts, summaries and logs live. Empty means the
+    # OS data directory (%LOCALAPPDATA%\zabit on Windows), which keeps the repo
+    # clean. Point it inside a checkout to keep everything in one place; that
+    # directory then has to be in .gitignore, and `git clean -xdf` will delete
+    # it, so it is a choice and not the default.
+    data_dir: str = ""
     offline: bool = False  # no-LLM draft only, zero outbound network calls
 
 
@@ -92,6 +99,11 @@ class VaultConfig:
     inbox_dir: str = "Inbox"
     approval_queue: str = "Pending-Tasks.md"
     auto_sync: bool = True
+    # Some vaults ban the em dash outright and enforce it with a commit hook.
+    # Measured on 28 Dec in this one: every note Zabit wrote tripped that hook
+    # (three em dashes in a real meeting's note, two in a verification note),
+    # so the user could not commit without editing the note by hand first.
+    avoid_em_dash: bool = False
 
 
 @dataclass(slots=True)
@@ -105,6 +117,16 @@ class RecorderConfig:
     retention_days: int = 14  # 0 = keep recordings forever
     auto_detect_calls: bool = True
     call_detect_seconds: int = 5
+    auto_start_calls: bool = True  # start without asking when a call app takes the mic
+    auto_stop_calls: bool = True  # stop and summarise once it gives the mic back
+    call_release_seconds: int = 90  # how long the mic must stay released before stopping
+    call_cooldown_seconds: int = 120  # minimum gap before the same app can trigger again
+    # A recording nobody stops has no end: the call watch only stops what it
+    # started itself, a hand-started recording is never released by anyone, and
+    # the file grows at 219 MB/h. These two give the stop an owner that is not a
+    # person. 0 disables each.
+    max_recording_minutes: int = 240  # stop and summarise once a recording runs this long
+    remind_every_minutes: int = 0  # notify every N minutes while recording
 
 
 @dataclass(slots=True)
@@ -176,6 +198,17 @@ class AppConfig:
     def is_offline(self) -> bool:
         return self.offline_forced or self.general.offline
 
+    def resolve_data_dir(self) -> Path:
+        """The configured data directory, or the OS default when unset."""
+        ham = (self.general.data_dir or "").strip()
+        return Path(ham).expanduser() if ham else default_data_dir()
+
+    def data_subdir(self, name: str) -> Path:
+        """One of the data directory's folders, created on first use."""
+        yol = self.resolve_data_dir() / name
+        yol.mkdir(parents=True, exist_ok=True)
+        return yol
+
     def resolve_whisper(self, gpu: GpuInfo | None = None, detect_gpu: bool = True) -> ResolvedWhisper:
         """Resolve profile + explicit overrides into concrete Whisper runtime settings."""
         w = self.whisper
@@ -245,6 +278,8 @@ class AppConfig:
             "general": {
                 "self_name": self.general.self_name,
                 "language": self.general.language,
+                "surface_when_ready": self.general.surface_when_ready,
+                "data_dir": self.general.data_dir,
                 "offline": self.general.offline,
             },
             "vault": {
@@ -253,6 +288,7 @@ class AppConfig:
                 "meetings_subdir": self.vault.meetings_subdir,
                 "inbox_dir": self.vault.inbox_dir,
                 "approval_queue": self.vault.approval_queue,
+                "avoid_em_dash": self.vault.avoid_em_dash,
                 "auto_sync": self.vault.auto_sync,
             },
             "recorder": {
@@ -265,6 +301,12 @@ class AppConfig:
                 "retention_days": self.recorder.retention_days,
                 "auto_detect_calls": self.recorder.auto_detect_calls,
                 "call_detect_seconds": self.recorder.call_detect_seconds,
+                "auto_start_calls": self.recorder.auto_start_calls,
+                "auto_stop_calls": self.recorder.auto_stop_calls,
+                "call_release_seconds": self.recorder.call_release_seconds,
+                "call_cooldown_seconds": self.recorder.call_cooldown_seconds,
+                "max_recording_minutes": self.recorder.max_recording_minutes,
+                "remind_every_minutes": self.recorder.remind_every_minutes,
             },
             "whisper": whisper_tbl,
             "calendar": {
@@ -312,6 +354,8 @@ def load_config(path: Path | None = None) -> AppConfig:
         general=GeneralConfig(
             self_name=str(gen_raw.get("self_name", "Me")),
             language=str(gen_raw.get("language", "en")),
+            surface_when_ready=str(gen_raw.get("surface_when_ready", "note")),
+            data_dir=str(gen_raw.get("data_dir", "")),
             offline=bool(gen_raw.get("offline", False)),
         ),
         vault=VaultConfig(
@@ -320,6 +364,7 @@ def load_config(path: Path | None = None) -> AppConfig:
             meetings_subdir=str(vault_raw.get("meetings_subdir", "Meetings")),
             inbox_dir=str(vault_raw.get("inbox_dir", "Inbox")),
             approval_queue=str(vault_raw.get("approval_queue", "Pending-Tasks.md")),
+            avoid_em_dash=bool(vault_raw.get("avoid_em_dash", False)),
             auto_sync=bool(vault_raw.get("auto_sync", True)),
         ),
         recorder=RecorderConfig(
@@ -332,6 +377,12 @@ def load_config(path: Path | None = None) -> AppConfig:
             retention_days=int(rec_raw.get("retention_days", 14)),
             auto_detect_calls=bool(rec_raw.get("auto_detect_calls", True)),
             call_detect_seconds=max(2, int(rec_raw.get("call_detect_seconds", 5))),
+            auto_start_calls=bool(rec_raw.get("auto_start_calls", True)),
+            auto_stop_calls=bool(rec_raw.get("auto_stop_calls", True)),
+            call_release_seconds=max(10, int(rec_raw.get("call_release_seconds", 90))),
+            call_cooldown_seconds=max(10, int(rec_raw.get("call_cooldown_seconds", 120))),
+            max_recording_minutes=max(0, int(rec_raw.get("max_recording_minutes", 240))),
+            remind_every_minutes=max(0, int(rec_raw.get("remind_every_minutes", 0))),
         ),
         whisper=WhisperConfig(
             backend=str(wh_raw.get("backend", "local")),
