@@ -45,7 +45,7 @@ class MeetingDaemon:
         # Remind user if an active calendar-backed recording has passed its end time
         self.controller.notify_if_meeting_ended(ref)
 
-        if not self.cfg.calendar.enabled:
+        if not self.cfg.calendar.enabled or self.cfg.is_offline:
             return 0
 
         events = self.watcher.fetch_upcoming(now=ref)

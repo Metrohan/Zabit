@@ -15,6 +15,7 @@ import httpx
 
 from zabit.config import ClaudeConfig
 from zabit.models import ActionItem, MeetingMetadata, SummaryResult
+from zabit.privacy import is_loopback_url
 from zabit import _proc
 
 JSON_START_MARKER = "<!-- MEETING_JSON_START -->"
@@ -319,7 +320,9 @@ def summarize_with_ollama(
     if client is not None:
         resp = client.post(url, json=payload)
     else:
-        with httpx.Client(timeout=float(timeout_seconds)) as http_client:
+        with httpx.Client(
+            timeout=float(timeout_seconds), trust_env=not is_loopback_url(base_url)
+        ) as http_client:
             resp = http_client.post(url, json=payload)
 
     if resp.status_code >= 400:
@@ -358,7 +361,9 @@ def summarize_with_openai_api(
     if client is not None:
         resp = client.post(url, headers=headers, json=payload)
     else:
-        with httpx.Client(timeout=float(timeout_seconds)) as http_client:
+        with httpx.Client(
+            timeout=float(timeout_seconds), trust_env=not is_loopback_url(base_url)
+        ) as http_client:
             resp = http_client.post(url, headers=headers, json=payload)
 
     if resp.status_code >= 400:
@@ -392,6 +397,21 @@ def build_fallback_draft(errors: list[str]) -> SummaryResult:
     )
 
 
+def build_offline_draft(language: str = "en") -> SummaryResult:
+    """No-LLM draft; the vault writer appends the transcript."""
+    if language.lower().startswith("tr"):
+        note = "Çevrimdışı mod: LLM özeti oluşturulmadı. Ham transkript aşağıda."
+    else:
+        note = "Offline mode: no LLM summary was generated. The raw transcript is below."
+    return SummaryResult(
+        project="inbox",
+        summary_markdown=f"> [!NOTE]\n> {note}\n",
+        my_tasks=[],
+        raw_output="",
+        provider_used="offline-draft",
+    )
+
+
 def summarize_with_fallback(
     transcript: str,
     metadata: MeetingMetadata,
@@ -401,8 +421,12 @@ def summarize_with_fallback(
     known_projects: Sequence[str] = (),
     language: str = "en",
     provider_runners: dict[str, Callable[[str], SummaryResult]] | None = None,
+    offline: bool = False,
 ) -> SummaryResult:
     """Try primary summarizer, then fallback providers; optionally write raw draft if all fail."""
+    if offline:
+        return build_offline_draft(language)
+
     prompt = build_summary_prompt(
         transcript,
         metadata,

@@ -112,6 +112,26 @@ def load_audio_float32_16k(audio_path: Path) -> Any:
     return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def _cached_model_dir(model: str) -> str:
+    """Resolve a model from disk only; never contact Hugging Face."""
+    hint = (
+        f"Offline mode: Whisper model {model!r} is not fully downloaded. "
+        "Run one transcription with offline mode off first, then retry."
+    )
+    path = Path(model).expanduser()
+    if not path.is_dir():
+        try:
+            from faster_whisper.utils import download_model
+
+            path = Path(download_model(model, local_files_only=True))
+        except Exception as exc:
+            raise RuntimeError(hint) from exc
+    # Without tokenizer.json, faster-whisper downloads a tokenizer at load time.
+    if not (path / "model.bin").is_file() or not (path / "tokenizer.json").is_file():
+        raise RuntimeError(hint)
+    return str(path)
+
+
 class LocalWhisperTranscriber:
     """Runs faster-whisper locally on CPU or NVIDIA CUDA GPU."""
 
@@ -121,7 +141,9 @@ class LocalWhisperTranscriber:
         device: str = "cpu",
         compute_type: str = "int8",
         vad_filter: bool = True,
+        offline: bool = False,
     ) -> None:
+        self.offline = offline
         self.model_name = model
         self.device = device
         self.compute_type = compute_type
@@ -142,8 +164,12 @@ class LocalWhisperTranscriber:
         if self.device != "cpu":
             _register_cuda_dll_dirs()
 
+        model_source = self.model_name
+        if self.offline:
+            model_source = _cached_model_dir(self.model_name)
+
         self._model = WhisperModel(
-            self.model_name,
+            model_source,
             device=self.device,
             compute_type=self.compute_type,
         )

@@ -4,6 +4,7 @@
 #   Windows: %APPDATA%\zabit\config.toml
 
 [general]
+offline = false # true = no LLM, draft only, zero outbound network calls (same as --offline)
 self_name = "Me"
 language = "en"              # "en" | "tr" | "auto"
 

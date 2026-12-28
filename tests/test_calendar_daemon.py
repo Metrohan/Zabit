@@ -180,3 +180,19 @@ def test_controller_runtime_switches():
     assert cfg.recorder.backend == "obs"
     assert cfg.whisper.profile == "gpu-fast"
     assert cfg.whisper.backend == "api"
+def test_daemon_skips_calendar_fetch_when_offline():
+    cfg = AppConfig()
+    cfg.general.offline = True
+    cfg.calendar.enabled = True
+
+    class _ForbiddenWatcher:
+        def fetch_upcoming(self, **_kwargs):
+            raise AssertionError("Calendar fetch attempted in offline mode")
+
+    daemon = MeetingDaemon(
+        cfg,
+        controller=PipelineController(cfg),
+        watcher=_ForbiddenWatcher(),  # type: ignore[arg-type]
+    )
+
+    assert daemon.poll_once() == 0

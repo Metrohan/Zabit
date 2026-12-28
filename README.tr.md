@@ -75,7 +75,7 @@ Ses kaydının cihazda kalması, harici LLM özetleyici açıkken **transkript m
 | **Özetleyici: `claude` / `codex` / `openai-api`** | **Evet** | **Toplantı transkript metni** → ilgili harici LLM sağlayıcısı |
 | **Google Calendar** (isteğe bağlı) | Yalnız takvim verisi | Salt okunur OAuth2 (`calendar.readonly`); ses/transkript gönderilmez |
 
-- **%100 Offline Çalışma (LLM'siz veya yerel Ollama):** Transkripsiyonu yerel `faster-whisper` profilinde tutup özetleyici zincirini yalnız yerel `ollama` olarak bırakabilir veya bulut LLM sağlayıcılarını kapatarak yalnızca ham transkript + taslak Markdown çıktısı alabilirsin.
+- **%100 Offline Çalışma:** `--offline` bayrağı, Web UI onay kutusu veya `[general] offline = true` ile açılır. Tüm LLM'ler (yerel Ollama dahil) atlanır ve transkript taslağı `Inbox/` altına yazılır; Whisper API, model indirme, Google Takvim, uzak OBS ve `beyin.py sync` kapanır. Whisper modelini önce bir kez offline mod kapalıyken indir. Yerel Ollama ile özet istiyorsan offline modu kapalı bırak, `provider = "ollama"` ve `fallback_providers = []` ayarla.
 - **Katılımcı Rızası:** Zabıt görüşmeye görünür bir bot olarak katılmadığı için karşı taraf otomatik kayıt bildirimi almaz. Kayıt öncesi katılımcıları bilgilendirmek ve yürürlükteki yasalara/kurum kurallarına uygun rıza almak kullanıcının sorumluluğundadır.
 
 ## Lisans
