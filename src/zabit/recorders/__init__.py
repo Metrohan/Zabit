@@ -5,7 +5,13 @@ from __future__ import annotations
 import platform
 
 from zabit.config import RecorderConfig
-from zabit.recorders.base import Recorder, RecordingSession, default_recording_path
+from zabit.recorders.base import (
+    Recorder,
+    RecordingSession,
+    default_recording_path,
+    channel_meters,
+    describe_channel_levels,
+)
 from zabit.recorders.linux_pipewire import LinuxPipeWireRecorder
 from zabit.recorders.obs_ws import OBSWebSocketRecorder
 from zabit.recorders.windows_wasapi import WindowsWASAPIRecorder
@@ -28,7 +34,10 @@ def create_recorder(cfg: RecorderConfig, *, os_name: str | None = None) -> Recor
                 monitor_source=cfg.monitor_device or None,
             )
         if target_os == "windows":
-            return WindowsWASAPIRecorder()
+            return WindowsWASAPIRecorder(
+                mic_hint=cfg.mic_device or None,
+                loopback_hint=cfg.monitor_device or None,
+            )
         raise RuntimeError(
             f"Native ses kaydı şu an Linux ve Windows destekliyor (algılanan: {target_os}). "
             "Alternatif olarak recorder.backend = 'obs' kullanabilirsin."
@@ -44,4 +53,6 @@ __all__ = [
     "WindowsWASAPIRecorder",
     "create_recorder",
     "default_recording_path",
+    "channel_meters",
+    "describe_channel_levels",
 ]

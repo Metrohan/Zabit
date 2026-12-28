@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from zabit import _proc
+from zabit._tools import find_tool
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +83,8 @@ def detect_hardware(claude_command: str = "claude") -> HardwareReport:
         os_name=platform.system().lower(),
         cpu_cores=os.cpu_count() or 1,
         gpu=gpu,
-        ffmpeg_path=shutil.which("ffmpeg"),
-        ffprobe_path=shutil.which("ffprobe"),
+        ffmpeg_path=find_tool("ffmpeg"),
+        ffprobe_path=find_tool("ffprobe"),
         claude_path=shutil.which(claude_command),
         recommended_profile=profile,
         recommended_compute_type=compute_type,

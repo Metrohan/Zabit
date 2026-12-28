@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from zabit.calendar_watcher import GoogleCalendarWatcher, find_due_events
 from zabit.call_detector import CallDetector, detect_active_call_apps
-from zabit.config import AppConfig
+from zabit import datastore
+from zabit.config import AppConfig, default_data_dir
 from zabit.controller import PipelineController, PipelineState
 from zabit.tray_ui import run_tray
 from zabit.web_ui import WebUIServer
@@ -33,7 +35,22 @@ class MeetingDaemon:
         self._notified_ids: set[str] = set()
         self._poll_thread: threading.Thread | None = None
         self._call_thread: threading.Thread | None = None
-        self._call_detector = CallDetector(sustained_seconds=float(cfg.recorder.call_detect_seconds))
+        self.last_processing_thread: threading.Thread | None = None
+        # Heartbeat of the microphone watch. Without it "is the trigger alive?"
+        # has no answer from outside: the panel answers, the process runs, the
+        # tray icon sits there, and a watch thread that never ticks looks
+        # exactly the same. This repo already paid for that shape of mistake
+        # once, with a config flag that was dead on one platform.
+        self.last_call_check: float = 0.0
+        self.call_checks = 0
+        self.last_seen_apps: list[str] = []
+        self._call_detector = CallDetector(
+            sustained_seconds=float(cfg.recorder.call_detect_seconds),
+            cooldown_seconds=float(cfg.recorder.call_cooldown_seconds),
+            release_seconds=float(cfg.recorder.call_release_seconds)
+            if cfg.recorder.auto_stop_calls
+            else 0.0,
+        )
         self._web_ui: WebUIServer | None = None
 
     def poll_once(self, *, now: datetime | None = None) -> int:
@@ -60,7 +77,7 @@ class MeetingDaemon:
         prompted = 0
         for ev in due:
             self._notified_ids.add(ev.event_id)
-            if self.controller.state != PipelineState.IDLE:
+            if self.controller.state == PipelineState.RECORDING:
                 continue
             prompted += 1
             local_start = ev.start.astimezone().strftime("%H:%M")
@@ -76,30 +93,193 @@ class MeetingDaemon:
             try:
                 self.poll_once()
             except Exception as exc:
-                print(f"[zabit] Takvim kontrol hatası: {exc}")
+                self._say(f"Takvim kontrol hatası: {exc}")
             self._stop_event.wait(interval)
+
+    def _say(self, mesaj: str) -> None:
+        """Print and keep. The console scrolls away and a toast leaves nothing;
+        what the daemon did between a start and a note was unmeasurable after
+        the fact, which is why the dated log exists."""
+        print(f"[zabit] {mesaj}")
+        datastore.append_log(self.cfg.resolve_data_dir(), mesaj)
+
+    def enforce_recording_limits(self) -> str:
+        """Stop or warn about a recording that has run too long.
+
+        The call watch stops only the recordings it started itself: a recording
+        started by hand (CLI, tray, panel, global shortcut) is released by
+        nobody, has no upper bound, and grows at about 219 MB an hour. This is
+        the stop that belongs to no person.
+        """
+        if self.controller.state != PipelineState.RECORDING:
+            return "kayit yok"
+        limit = self.cfg.recorder.max_recording_minutes
+        remind = self.cfg.recorder.remind_every_minutes
+        if limit <= 0 and remind <= 0:
+            return "kapali"
+
+        elapsed = self.controller.recording_elapsed_minutes
+
+        if limit > 0 and elapsed >= limit:
+            # Printed as well as notified: a toast leaves no trace to measure
+            # afterwards, and this is the arm that ends somebody's meeting.
+            self._say(f"Kayıt süresi doldu ({int(elapsed)} dk), durduruluyor ve özetleniyor.")
+            self.controller.notifier.info(
+                "Kayıt Süresi Doldu",
+                f"{int(elapsed)} dakika sonra kayıt durduruluyor, özet hazırlanıyor.",
+            )
+            self.last_processing_thread = self.controller.stop_and_process()
+            # Tracking is deliberately kept: the call is still going on, and
+            # clearing it here let the same call start a second recording as
+            # soon as the cooldown passed.
+            return "durduruldu"
+
+        if remind > 0 and elapsed >= remind:
+            due = int(elapsed // remind) * remind
+            if self.controller.mark_recording_reminder(due):
+                kalan = f", sınıra {max(0, limit - due)} dakika" if limit > 0 else ""
+                self._say(f"Kayıt {due} dakikadır sürüyor{kalan}.")
+                self.controller.notifier.info(
+                    "Kayıt Sürüyor",
+                    f"{due} dakikadır kayıttasın{kalan}.",
+                )
+                return "hatirlatildi"
+
+        return "suruyor"
+
+    def scan_unprocessed_recordings(self, recordings_dir: Path | None = None) -> list[Path]:
+        """Recordings left without a transcript, newest last.
+
+        If the daemon dies while recording (reboot, logoff, kill) the WAV stays
+        on disk and the summary never runs. Measured on 16 Dec: a five-minute
+        call recording sat unprocessed for twelve days and nothing said so,
+        because nobody looks in the recordings folder.
+
+        The file being recorded right now is not an orphan. Measured on 28 Dec:
+        `zb durum` told the user "1 unprocessed recording" about the meeting the
+        daemon was recording at that moment. Freshness cannot tell them apart,
+        because NTFS writes the modified timestamp lazily: the live file's stamp
+        was eleven minutes behind while the file itself grew every second. The
+        pipeline knows which file it holds, so that is what gets excluded.
+        """
+        base = recordings_dir or self.cfg.data_subdir(datastore.RECORDINGS)
+        if not base.is_dir():
+            return []
+        mesgul = set(self.controller.busy_recording_paths)
+        veri_dizini = self.cfg.resolve_data_dir()
+        orphans: list[Path] = []
+        for entry in sorted(base.glob("*.wav")):
+            if entry.name.endswith(tuple(f".cikis{n}.wav" for n in range(2, 10))):
+                continue
+            if entry in mesgul:
+                continue
+            try:
+                bilgi = entry.stat()
+            except OSError:
+                continue
+            if bilgi.st_size <= 1024:
+                continue
+            if datastore.transcript_path(entry, veri_dizini).exists():
+                continue
+            orphans.append(entry)
+        return orphans
+
+    def report_unprocessed_recordings(self, recordings_dir: Path | None = None) -> int:
+        """Tell the user once, at startup, about recordings that were never summarised."""
+        orphans = self.scan_unprocessed_recordings(recordings_dir)
+        if not orphans:
+            return 0
+        newest = orphans[-1]
+        self.controller.notifier.info(
+            "İşlenmemiş Kayıt Var",
+            f"{len(orphans)} kayıt özetlenmemiş (en yenisi {newest.name}). Panelden yeniden işleyebilirsin.",
+        )
+        self._say(f"İşlenmemiş {len(orphans)} kayıt var: {newest.name}")
+        return len(orphans)
+
+    def call_watch_once(self, *, apps: list[str] | None = None) -> str:
+        """One tick of the microphone watch; returns what it did.
+
+        Split out of the loop for the same reason `poll_once` exists on the
+        calendar side: the behaviour that matters here -- start without asking,
+        stop once the microphone stays released -- cannot be measured through a
+        thread that sleeps three seconds between ticks.
+        """
+        if self.controller.state == PipelineState.RECORDING:
+            self.controller.check_recording_health()
+            sonuc = self.enforce_recording_limits()
+            if sonuc == "durduruldu":
+                return "sure doldu"
+        if not self.cfg.recorder.auto_detect_calls:
+            return "kapali"
+
+        active = detect_active_call_apps() if apps is None else apps
+        self.last_call_check = time.time()
+        self.call_checks += 1
+        self.last_seen_apps = list(active)
+        # A recording started by hand during a call should also end with the
+        # call: adopt the app holding the microphone so the release window
+        # applies to it too. Without this the hand-started recording has no
+        # owner for its stop (S8).
+        #
+        # Adoption does not depend on auto_stop_calls, because it does two jobs:
+        # it owns the stop, and it marks the call as already recorded so it
+        # cannot trigger a second recording after the user stops by hand.
+        if (
+            self.controller.state == PipelineState.RECORDING
+            and active
+            and self._call_detector.tracked_call_app is None
+        ):
+            self._call_detector.mark_recording_call(active[0])
+
+        signal = self._call_detector.update(active)
+
+        if signal.ended_app and self.controller.state == PipelineState.RECORDING:
+            if self.cfg.recorder.auto_stop_calls:
+                # The grace window has already passed inside the detector, so
+                # this is a release that held, not a blink. Stopping here is what
+                # makes the summary arrive on its own: nobody has to remember to
+                # press stop, and a meeting nobody stopped kept recording until
+                # the day or the disk ran out.
+                self.controller.notifier.info(
+                    "Çağrı Bitti, Kayıt Durduruluyor",
+                    f"{signal.ended_app} mikrofonu bıraktı. Özet hazırlanıyor.",
+                )
+                # Kept so a caller can wait for the summary: the pipeline runs
+                # on its own thread, so "stopped" is not "note written".
+                self.last_processing_thread = self.controller.stop_and_process()
+                return "durduruldu"
+            self.controller.notifier.info(
+                "Çağrı Bitti Görünüyor",
+                f"{signal.ended_app} mikrofonu kapattı. Kaydı durdurup özetleyebilirsin.",
+            )
+            return "bildirildi"
+
+        # Not "== IDLE": back-to-back calls are the normal case, and the first
+        # one is still being summarised when the second begins.
+        if signal.started_app and self.controller.state != PipelineState.RECORDING:
+            if self.cfg.recorder.auto_start_calls:
+                if self.controller.start_recording(title=f"Call ({signal.started_app})"):
+                    self._call_detector.mark_recording_call(signal.started_app)
+                    return "baslatildi"
+                return "baslatilamadi"
+            approved = self.controller.notifier.prompt_start_recording(
+                f"Aktif Çağrı ({signal.started_app})",
+                "şimdi",
+            )
+            if approved and self.controller.start_recording(title=f"Call ({signal.started_app})"):
+                self._call_detector.mark_recording_call(signal.started_app)
+                return "baslatildi"
+            return "atlandi"
+
+        return "degisiklik yok"
 
     def _call_watch_loop(self) -> None:
         while not self._stop_event.is_set():
             try:
-                if self.cfg.recorder.auto_detect_calls:
-                    apps = detect_active_call_apps()
-                    signal = self._call_detector.update(apps)
-                    if signal.ended_app and self.controller.state == PipelineState.RECORDING:
-                        self.controller.notifier.info(
-                            "Çağrı Bitti Görünüyor",
-                            f"{signal.ended_app} mikrofonu kapattı. Kaydı durdurup özetleyebilirsin.",
-                        )
-                    elif signal.started_app and self.controller.state == PipelineState.IDLE:
-                        approved = self.controller.notifier.prompt_start_recording(
-                            f"Aktif Çağrı ({signal.started_app})",
-                            "şimdi",
-                        )
-                        if approved:
-                            if self.controller.start_recording(title=f"Call ({signal.started_app})"):
-                                self._call_detector.mark_recording_call(signal.started_app)
+                self.call_watch_once()
             except Exception as exc:
-                print(f"[zabit] Çağrı algılama hatası: {exc}")
+                self._say(f"Çağrı algılama hatası: {exc}")
             self._stop_event.wait(3.0)
 
     def start_background_poller(self) -> None:
@@ -107,7 +287,13 @@ class MeetingDaemon:
         if self.cfg.calendar.enabled:
             self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
             self._poll_thread.start()
-        if self.cfg.recorder.auto_detect_calls:
+        # The watch thread is also what applies the recording limit and the
+        # reminder, so it has to run even when call detection is off.
+        if (
+            self.cfg.recorder.auto_detect_calls
+            or self.cfg.recorder.max_recording_minutes > 0
+            or self.cfg.recorder.remind_every_minutes > 0
+        ):
             self._call_thread = threading.Thread(target=self._call_watch_loop, daemon=True)
             self._call_thread.start()
 
@@ -129,11 +315,19 @@ class MeetingDaemon:
                 self.controller,
                 config_path=self.config_path,
                 port=ui_port,
+                daemon=self,
             )
             panel_url = self._web_ui.start()
-            print(f"[zabit] Kontrol paneli: {panel_url}")
+            self._say(f"Kontrol paneli: {panel_url}")
 
-        if self.cfg.calendar.enabled or self.cfg.recorder.auto_detect_calls:
+        self.report_unprocessed_recordings()
+
+        if (
+            self.cfg.calendar.enabled
+            or self.cfg.recorder.auto_detect_calls
+            or self.cfg.recorder.max_recording_minutes > 0
+            or self.cfg.recorder.remind_every_minutes > 0
+        ):
             self.start_background_poller()
 
         if with_tray:

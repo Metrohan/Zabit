@@ -494,6 +494,19 @@ HTML_TEMPLATE = """<!doctype html>
     </div>
 
     <!-- LIVE MEETING NOTES (GRANOLA STYLE) -->
+    <!-- CHANNEL LEVELS: readable while the recording is still running, because
+         that is when a weak or silent channel can still be fixed. -->
+    <section id="levelsCard" class="card hidden" style="margin-bottom: 18px;">
+      <h2><span data-i18n="levelsTitle">Channel levels</span></h2>
+      <!-- Live meters. The scale is dBFS, which is what the measurement is in:
+           0 is full scale and everything useful sits below it, so the bar is
+           drawn from -70 dBFS up. The RMS bar is the one that says "is there
+           enough of it"; the peak is drawn as a thin marker on the same scale
+           so a single click cannot look like a healthy channel. -->
+      <div id="levelsMeters" style="display: none; margin-bottom: 12px;"></div>
+      <pre id="levelsBody" class="sub" style="white-space: pre-wrap; margin: 0;"></pre>
+    </section>
+
     <section id="liveNotesCard" class="card hidden" style="margin-bottom: 18px; border-color: rgba(239, 68, 68, 0.45);">
       <h2>
         <span data-i18n="liveNotesTitle">Live Meeting Notes (prioritized by AI)</span>
@@ -734,6 +747,7 @@ HTML_TEMPLATE = """<!doctype html>
 
   <script>
     const CSRF_TOKEN = "__CSRF_TOKEN__";
+    const INSTANCE_ID = "__INSTANCE_ID__";
     let currentState = null;
     let selectedWhisperBackend = "local";
     let selectedWhisperProfile = "auto";
@@ -817,6 +831,15 @@ HTML_TEMPLATE = """<!doctype html>
         stage1: "1/3 Transcribing (Whisper)",
         stage2: "2/3 Summarizing (LLM)",
         stage3: "3/3 Saving to Vault",
+        levelsTitle: "Channel levels",
+        meterMic: "Microphone",
+        meterSystem: "System audio",
+        meterNow: "now",
+        meterAvg: "avg",
+        meterPeak: "peak",
+        meterOk: "ok",
+        meterWeak: "too quiet",
+        meterSilent: "silent",
         liveNotesTitle: "Live Meeting Notes (prioritized by AI)",
         liveNotesSub: "Jot quick bullets while recording — the summarizer will weave these into your summary and action items.",
         lblMicDevice: "Microphone Device",
@@ -902,6 +925,15 @@ HTML_TEMPLATE = """<!doctype html>
         stage1: "1/3 Transkripsiyon (Whisper)",
         stage2: "2/3 Özetleniyor (LLM)",
         stage3: "3/3 Kasaya Yazılıyor",
+        levelsTitle: "Kanal seviyeleri",
+        meterMic: "Mikrofon",
+        meterSystem: "Sistem sesi",
+        meterNow: "şimdi",
+        meterAvg: "ort",
+        meterPeak: "tepe",
+        meterOk: "iyi",
+        meterWeak: "cok zayif",
+        meterSilent: "sessiz",
         liveNotesTitle: "Canlı Toplantı Notları (AI önceliklendirir)",
         liveNotesSub: "Kayıt sürerken kısa maddeler düşebilirsin — özetleyici bunları transkriptle harmanlar.",
         lblMicDevice: "Mikrofon Cihazı",
@@ -984,9 +1016,11 @@ HTML_TEMPLATE = """<!doctype html>
     let notesTimer = null;
     function scheduleNotesSync() {
       if (notesTimer) clearTimeout(notesTimer);
+      const val = document.getElementById("liveNotesInput").value;
+      if (notesRecording) writeNotesDraft(val, notesRecording, false);
       notesTimer = setTimeout(async () => {
+        notesTimer = null;
         try {
-          const val = document.getElementById("liveNotesInput").value;
           await apiPost("/api/notes", { notes: val });
           document.getElementById("notesSavedHint").textContent = uiLang === "tr" ? "Kaydedildi ✓" : "Saved ✓";
         } catch (e) {
@@ -1095,6 +1129,130 @@ HTML_TEMPLATE = """<!doctype html>
       selectProfile(selectedWhisperProfile);
     }
 
+    // dBFS to a 0..1 bar position. -70 is the floor: below that nothing
+    // useful was recorded, and a linear dB scale keeps equal steps equal.
+    const METER_FLOOR_DB = -70;
+    function meterFraction(db) {
+      if (db === null || db === undefined || db === "-Infinity" || db <= METER_FLOOR_DB) return 0;
+      if (db >= 0) return 1;
+      return (db - METER_FLOOR_DB) / (0 - METER_FLOOR_DB);
+    }
+    function meterLabel(db) {
+      if (db === null || db === undefined || db === "-Infinity" || db <= METER_FLOOR_DB) return "-inf";
+      return Math.round(db) + " dBFS";
+    }
+    function renderLevelMeters(meters) {
+      const host = document.getElementById("levelsMeters");
+      const keys = Object.keys(meters);
+      if (!keys.length) { host.style.display = "none"; host.innerHTML = ""; host.dataset.keys = ""; return; }
+      host.style.display = "block";
+      // Built once and then updated in place: rebuilding the markup on every
+      // reading would restart the width transition and the bar would jump.
+      if (host.dataset.keys !== keys.join(",")) {
+        host.dataset.keys = keys.join(",");
+        host.innerHTML = keys.map(k => `
+          <div data-meter="${k}" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+              <span><span data-part="name"></span> <span data-part="verdict" style="opacity:.6"></span></span>
+              <span data-part="numbers" style="opacity:.75;font-variant-numeric:tabular-nums;"></span>
+            </div>
+            <div style="position:relative;height:10px;border-radius:5px;background:rgba(127,127,127,.18);overflow:hidden;">
+              <div data-part="bar" style="height:100%;width:0;transition:width .15s linear;"></div>
+              <div data-part="peak" style="position:absolute;top:0;bottom:0;width:2px;background:rgba(255,255,255,.85);box-shadow:0 0 0 1px rgba(0,0,0,.35);transition:left .15s linear;"></div>
+            </div>
+          </div>`).join("");
+      }
+      const names = { mic: t("meterMic"), system: t("meterSystem") };
+      keys.forEach(k => {
+        const m = meters[k];
+        const part = name => host.querySelector(`[data-meter="${k}"] [data-part="${name}"]`);
+        part("name").textContent = names[k] || k;
+        // The verdict covers the whole recording and decides the colour; the
+        // thresholds live on the Python side. Only the length is the moment.
+        part("verdict").textContent = m.silent ? t("meterSilent") : (m.weak ? t("meterWeak") : t("meterOk"));
+        part("numbers").textContent = t("meterNow") + " " + meterLabel(m.live_rms_db)
+          + " · " + t("meterAvg") + " " + meterLabel(m.rms_db)
+          + " / " + t("meterPeak") + " " + meterLabel(m.peak_db);
+        const bar = part("bar");
+        bar.style.width = (meterFraction(m.live_rms_db) * 100).toFixed(1) + "%";
+        bar.style.background = m.silent ? "#6b7280" : (m.weak ? "#f59e0b" : "#22c55e");
+        const peak = part("peak");
+        const at = meterFraction(m.live_peak_db);
+        peak.style.left = `calc(${(at * 100).toFixed(1)}% - 2px)`;
+        peak.style.opacity = at > 0 ? 1 : 0;
+      });
+    }
+
+    // The meter has its own short poll, because the full status is far too heavy
+    // to ask for this often. It waits for each answer before asking again, and
+    // it only runs while something is being recorded in a visible tab.
+    let levelsPolling = false;
+    async function pollLevels() {
+      if (levelsPolling) return;
+      levelsPolling = true;
+      try {
+        while (currentState && currentState.state === "recording" && !document.hidden) {
+          const resp = await fetch("/api/levels");
+          if (!resp.ok) break;
+          const data = await resp.json();
+          if (reloadIfStale(data)) return;
+          if (data.state !== "recording") { refreshStatus(); break; }
+          renderLevelMeters(data.channel_meters || {});
+          await new Promise(done => setTimeout(done, 150));
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        levelsPolling = false;
+      }
+    }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshStatus(); });
+
+    // A page outlives the daemon that served it. After a restart its CSRF token
+    // is refused and its code may be a version behind, and nothing on screen says
+    // so. The daemon names its run in every answer; a different name means reload.
+    function reloadIfStale(data) {
+      if (!data.instance_id || data.instance_id === INSTANCE_ID) return false;
+      const draft = readNotesDraft();
+      if (draft) writeNotesDraft(draft.text, draft.recording, true);
+      sessionStorage.setItem("zabit_title_draft", document.getElementById("manualTitle").value);
+      location.reload();
+      return true;
+    }
+
+    // Live notes are kept in the browser as well, under the recording they were
+    // written for. The daemon holds them in memory only, so a restart would
+    // otherwise lose them along with the page.
+    const NOTES_DRAFT = "zabit_notes_draft";
+    const RESTART_DRAFT_MS = 30 * 60 * 1000;
+    let notesRecording = null;
+    function readNotesDraft() {
+      try { return JSON.parse(localStorage.getItem(NOTES_DRAFT)); } catch (e) { return null; }
+    }
+    function writeNotesDraft(text, recording, restarted) {
+      localStorage.setItem(NOTES_DRAFT, JSON.stringify({ text, recording, restarted: !!restarted, at: Date.now() }));
+    }
+    function syncNotesWithRecording(data) {
+      const recording = data.state === "recording" ? data.active_recording : null;
+      if (recording === notesRecording) return;
+      const input = document.getElementById("liveNotesInput");
+      // Whatever is still waiting to be sent belongs to the previous recording.
+      if (notesTimer) { clearTimeout(notesTimer); notesTimer = null; }
+      const finished = notesRecording !== null;
+      notesRecording = recording;
+      document.getElementById("notesSavedHint").textContent = "";
+      if (finished) localStorage.removeItem(NOTES_DRAFT);
+      input.value = "";
+      if (!recording) return;
+      const draft = readNotesDraft();
+      // Another recording's draft is only offered right after a restart, when
+      // the meeting is the same one and only its file is new.
+      const mine = draft && draft.text && (draft.recording === recording
+        || (draft.restarted && Date.now() - draft.at < RESTART_DRAFT_MS));
+      input.value = mine ? draft.text : (data.live_notes || "");
+      if (mine && draft.text !== data.live_notes) scheduleNotesSync();
+    }
+
     function renderPrivacy(p) {
       const parts = [];
       if (p.llm_providers.length) parts.push(t("privacyLlm") + ": " + p.llm_providers.join(", "));
@@ -1121,7 +1279,9 @@ HTML_TEMPLATE = """<!doctype html>
     }
 
     function updateStatusUI(data) {
+      if (reloadIfStale(data)) return;
       currentState = data;
+      syncNotesWithRecording(data);
       renderPrivacy(data.privacy);
 
       const dot = document.getElementById("stateDot");
@@ -1131,14 +1291,29 @@ HTML_TEMPLATE = """<!doctype html>
         ? t("stateRecording")
         : (data.state === "processing" ? t("stateProcessing") : t("stateIdle"));
 
-      document.getElementById("btnStart").classList.toggle("hidden", data.state !== "idle");
+      document.getElementById("btnStart").classList.toggle("hidden", data.state === "recording");
       document.getElementById("btnStop").classList.toggle("hidden", data.state !== "recording");
       document.getElementById("liveNotesCard").classList.toggle("hidden", data.state !== "recording");
 
+      // Channel levels, live while recording and kept after it: a warning line
+      // is marked so a weak or silent channel is not read as ordinary text.
+      const levelsCard = document.getElementById("levelsCard");
+      const levels = data.channel_levels || "";
+      levelsCard.classList.toggle("hidden", !levels);
+      if (levels) {
+        const body = document.getElementById("levelsBody");
+        body.textContent = levels;
+        body.style.color = levels.indexOf("[UYARI]") >= 0 ? "var(--danger, #ef4444)" : "";
+      }
+      renderLevelMeters(data.channel_meters || {});
+      if (data.state === "recording") pollLevels();
+
       // Processing stage progress bar
       const stageBar = document.getElementById("stageBar");
-      stageBar.classList.toggle("hidden", data.state !== "processing");
-      if (data.state === "processing") {
+      // Shown while recording too: the previous meeting may still be on its way.
+      const processing = data.processing_count > 0;
+      stageBar.classList.toggle("hidden", !processing);
+      if (processing) {
         const st = data.processing_stage || "transcribing";
         const order = ["transcribing", "summarizing", "writing"];
         const curIdx = Math.max(0, order.indexOf(st));
@@ -1415,6 +1590,12 @@ HTML_TEMPLATE = """<!doctype html>
 
     async function stopRecording() {
       try {
+        // The last words typed may still be waiting for the debounce.
+        if (notesTimer) {
+          clearTimeout(notesTimer);
+          notesTimer = null;
+          await apiPost("/api/notes", { notes: document.getElementById("liveNotesInput").value });
+        }
         await apiPost("/api/recording/stop", {});
         showToast(t("toastRecStopped"));
         await refreshStatus();
@@ -1424,6 +1605,8 @@ HTML_TEMPLATE = """<!doctype html>
       }
     }
 
+    document.getElementById("manualTitle").value = sessionStorage.getItem("zabit_title_draft") || "";
+    sessionStorage.removeItem("zabit_title_draft");
     applyI18n();
     refreshStatus();
     refreshRecordings();
@@ -1434,5 +1617,7 @@ HTML_TEMPLATE = """<!doctype html>
 """
 
 
-def render_dashboard_html(csrf_token: str) -> str:
-    return HTML_TEMPLATE.replace("__CSRF_TOKEN__", csrf_token)
+def render_dashboard_html(csrf_token: str, instance_id: str = "") -> str:
+    return HTML_TEMPLATE.replace("__CSRF_TOKEN__", csrf_token).replace(
+        "__INSTANCE_ID__", instance_id
+    )

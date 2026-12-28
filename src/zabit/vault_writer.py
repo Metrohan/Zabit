@@ -167,8 +167,13 @@ def append_approval_queue(
         *[_format_todo_line(t, note_stem, language=language) for t in tasks],
         "",
     ]
+    govde = "\n".join(section_lines) + "\n"
+    # The queue lives in the same vault as the note, so it is held to the same
+    # rule; a task line is where a model is most likely to reach for a dash.
+    if vault_cfg.avoid_em_dash:
+        govde = enforce_no_em_dash(govde)
     with queue_path.open("a", encoding="utf-8") as fh:
-        fh.write("\n".join(section_lines) + "\n")
+        fh.write(govde)
     return queue_path
 
 
@@ -202,6 +207,22 @@ def run_beyin_sync(vault_path: Path) -> tuple[bool, str]:
     return (False, f"beyin.py sync tamamlanamadı: {first_line}")
 
 
+def enforce_no_em_dash(text: str) -> str:
+    """Turn em and en dashes into the hyphen the vault allows.
+
+    The rule is already in the summariser's prompt, and the model follows it
+    most of the time: measured 28 Dec, a note written with the rule switched on
+    still carried one em dash and the vault's own hook rejected it. A rule an
+    LLM is asked to follow is not a guarantee, so the guarantee is made here.
+
+    The replacement is deliberately the narrowest one that keeps the sentence
+    intact: an em dash sets off a parenthetical, and a spaced hyphen reads the
+    same way, which is why the vault allows it. Nothing else about the text is
+    touched.
+    """
+    return text.replace("\u2014", "-").replace("\u2013", "-")
+
+
 def write_to_vault(
     vault_cfg: VaultConfig,
     metadata: MeetingMetadata,
@@ -210,8 +231,13 @@ def write_to_vault(
     *,
     do_sync: bool | None = None,
     language: str = "en",
+    replace: Path | None = None,
 ) -> WriteReport:
-    """Write the meeting note and approval queue items into the vault."""
+    """Write the meeting note and approval queue items into the vault.
+
+    `replace` is the untouched note of an earlier run over the same recording:
+    it is written over where it stands, and its tasks are not queued twice.
+    """
     known_projects = set(list_vault_projects(vault_cfg))
     if summary.project in known_projects:
         matched_project = summary.project
@@ -221,9 +247,15 @@ def write_to_vault(
         matched_project = "inbox"
         target_dir = vault_cfg.path / vault_cfg.inbox_dir
 
+    if replace is not None:
+        target_dir = replace.parent
+        if target_dir == vault_cfg.path / vault_cfg.inbox_dir:
+            matched_project = "inbox"
+        else:
+            matched_project = target_dir.parent.name
     target_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{metadata.date}-{slugify(metadata.title)}"
-    note_path = _unique_path(target_dir, stem)
+    note_path = replace or _unique_path(target_dir, stem)
 
     note_content = render_meeting_note(
         metadata,
@@ -232,11 +264,20 @@ def write_to_vault(
         matched_project=matched_project,
         language=language,
     )
+    if vault_cfg.avoid_em_dash:
+        note_content = enforce_no_em_dash(note_content)
     note_path.write_text(note_content, encoding="utf-8")
 
+    tasks = summary.my_tasks
+    if replace is not None:
+        # The model words the same task differently each time, so comparing
+        # titles would not find the duplicates. The source link does.
+        queue = vault_cfg.path / vault_cfg.approval_queue
+        if queue.exists() and f"[[{note_path.stem}]]" in queue.read_text(encoding="utf-8"):
+            tasks = []
     queue_path = append_approval_queue(
         vault_cfg,
-        summary.my_tasks,
+        tasks,
         meeting_title=metadata.title,
         meeting_date=metadata.date,
         project=matched_project,
@@ -253,7 +294,7 @@ def write_to_vault(
     return WriteReport(
         note_path=note_path,
         queue_path=queue_path,
-        tasks_added=len(summary.my_tasks),
+        tasks_added=len(tasks),
         synced=synced,
         sync_message=sync_msg,
     )

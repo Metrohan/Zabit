@@ -7,6 +7,15 @@ dist/
 build/
 .pytest_cache/
 
+# A data directory kept inside the checkout (general.data_dir): recordings,
+# transcripts, summaries and the daily logs. Hundreds of megabytes of somebody's
+# meetings, and `git clean -xdf` deletes all of it, so it is opt-in.
+data/
+transcripts/
+summaries/
+logs/
+recordings/
+
 # Local secrets & runtime data (never commit)
 config.toml
 credentials.json

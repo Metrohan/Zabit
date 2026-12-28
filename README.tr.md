@@ -61,6 +61,43 @@ zabit process kayit.mp4 --title "Haftalık" --dry-run
 - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
 - **Windows (Başlangıç klasörü):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
 
+### Terminalden tek kelimeyle kayıt (Windows)
+
+```powershell
+pwsh -File scripts\install-windows-shell.ps1 -Alias zb
+```
+
+Makineye özel değerleri `.env` dosyasına yazar (git'e girmez), `ZABIT_HOME`
+değişkenini kurar ve PowerShell profiline işaretli bir blok ekler. Yeni kabukta:
+
+```
+zb                 # kaydı başlat (tekrar yazınca durur ve özet koşar)
+zb "Haftalık"      # başlıkla başlat
+zb durum           # durum, aşama, kanal seviyeleri, işlenmemiş kayıtlar
+zb kurtar          # ölen daemon'dan kalan kaydı işle
+zb son             # en son toplantı notunu aç
+zb panel           # yerel kontrol paneli
+zb kapat           # arka plandaki daemon'u durdur
+```
+
+İlk `zb` daemon yoksa onu da kaldırır; böylece kayıt, onu başlatan terminal
+kapansa da sürer.
+
+### Kayıt üst sınırı
+
+Kimsenin durdurmadığı kaydın kendiliğinden bir sonu yoktur: çağrı gözcüsü
+yalnız kendi başlattığı kaydı durdurur, elle başlatılan kayıt saatte ~219 MB
+büyümeye devam eder. `[recorder] max_recording_minutes` (varsayılan 240, `0`
+kapatır) böyle bir kaydı durdurup özetler; `remind_every_minutes` kayıt
+sürerken hatırlatma gönderir. İkisi de daemon'un içinde koştuğu için çağrı
+kayıtlarını da kapsar.
+
+### Arka arkaya toplantılar
+
+Önceki kayıt hâlâ yazıya dökülürken ya da özetlenirken yeni kayıt başlatılabilir.
+Kayıtlar bitiş sırasıyla ve teker teker işlenir; GPU'da aynı anda tek Whisper
+modeli durur.
+
 ## Gizlilik Sınırı, Tamamen Offline Mod ve Katılımcı Rızası
 
 Ses kaydının cihazda kalması, harici LLM özetleyici açıkken **transkript metninin de cihazda kaldığı anlamına gelmez**. Hangi verinin dışarı çıktığı seçtiğin motora bağlıdır:
