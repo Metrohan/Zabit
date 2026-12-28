@@ -38,6 +38,19 @@ def legacy_transcript_path(audio_path: Path) -> Path:
     return audio_path.with_suffix(audio_path.suffix + ".transcript.txt")
 
 
+def _artefact_stem(audio_path: Path, data_dir: Path) -> str:
+    """File name, without extension, for what belongs to this audio file.
+
+    Our own recordings carry a timestamp and keep their plain name, which
+    scripts/zabit-shell.ps1 relies on. Any other file may share its name with
+    another one ("meeting.wav" in two folders), so its path is part of the name.
+    """
+    tam = audio_path.expanduser().resolve()
+    if tam.parent == (data_dir / RECORDINGS).expanduser().resolve():
+        return audio_path.stem
+    return f"{audio_path.stem}-{hashlib.sha256(str(tam).encode('utf-8')).hexdigest()[:10]}"
+
+
 def transcript_path(audio_path: Path, data_dir: Path | None = None) -> Path:
     """Where this recording's transcript is, reading an older layout too.
 
@@ -50,7 +63,7 @@ def transcript_path(audio_path: Path, data_dir: Path | None = None) -> Path:
         return eski
     if data_dir is None:
         return eski
-    yeni = data_dir / TRANSCRIPTS / f"{audio_path.stem}.txt"
+    yeni = data_dir / TRANSCRIPTS / f"{_artefact_stem(audio_path, data_dir)}.txt"
     return yeni
 
 
@@ -74,7 +87,7 @@ _RECORDING_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})_\d{2}-\d{2}-\d{2}(?:-(.+))?$
 
 
 def _meeting_path(audio_path: Path, data_dir: Path) -> Path:
-    return data_dir / TRANSCRIPTS / f"{audio_path.stem}.json"
+    return data_dir / TRANSCRIPTS / f"{_artefact_stem(audio_path, data_dir)}.json"
 
 
 def _read_meeting(audio_path: Path, data_dir: Path) -> dict:

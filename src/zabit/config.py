@@ -117,7 +117,7 @@ class RecorderConfig:
     retention_days: int = 14  # 0 = keep recordings forever
     auto_detect_calls: bool = True
     call_detect_seconds: int = 5
-    auto_start_calls: bool = True  # start without asking when a call app takes the mic
+    auto_start_calls: bool = False  # True = record without asking when a call app takes the mic
     auto_stop_calls: bool = True  # stop and summarise once it gives the mic back
     call_release_seconds: int = 90  # how long the mic must stay released before stopping
     call_cooldown_seconds: int = 120  # minimum gap before the same app can trigger again
@@ -377,7 +377,7 @@ def load_config(path: Path | None = None) -> AppConfig:
             retention_days=int(rec_raw.get("retention_days", 14)),
             auto_detect_calls=bool(rec_raw.get("auto_detect_calls", True)),
             call_detect_seconds=max(2, int(rec_raw.get("call_detect_seconds", 5))),
-            auto_start_calls=bool(rec_raw.get("auto_start_calls", True)),
+            auto_start_calls=bool(rec_raw.get("auto_start_calls", False)),
             auto_stop_calls=bool(rec_raw.get("auto_stop_calls", True)),
             call_release_seconds=max(10, int(rec_raw.get("call_release_seconds", 90))),
             call_cooldown_seconds=max(10, int(rec_raw.get("call_cooldown_seconds", 120))),

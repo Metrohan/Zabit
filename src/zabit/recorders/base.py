@@ -162,6 +162,10 @@ def describe_channel_levels(recorder: Any) -> str:
     fallback = getattr(recorder, "mic_fallback", None)
     if fallback:
         line += "\n[UYARI] " + str(fallback)
+    problem = getattr(recorder, "health_problem", None)
+    if problem:
+        # The recording has a gap; the note has to say which channel lost time.
+        line += "\n[UYARI] " + str(problem)
     if silent:
         line += (
             "\n[UYARI] Sessiz kalan kanal: "

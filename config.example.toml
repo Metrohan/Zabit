@@ -23,6 +23,10 @@ obs_host = "127.0.0.1"
 obs_port = 4455
 obs_password = ""
 
+# When a call app or a browser takes the microphone, Zabit asks before recording.
+# true records without asking; tell the other participants first.
+auto_start_calls = false
+
 # A recording nobody stops has no end of its own: the call watch only stops the
 # recordings it started, so a hand-started one keeps growing (219 MB/h at 16 kHz
 # stereo). These two give that stop an owner. 0 disables each.

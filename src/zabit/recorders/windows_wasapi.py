@@ -246,6 +246,9 @@ class WindowsWASAPIRecorder:
         self._error: Exception | None = None
         self.dead_readers: dict[str, str] = {}
         self.recovered_readers: dict[str, int] = {}
+        # Arms that will not be retried any more. `dead_readers` also names an
+        # arm that is down right now and about to come back.
+        self._lost_readers: set[str] = set()
         # Reopening is bounded on purpose: an endpoint that is really gone
         # (unplugged dock, removed device) must not keep a thread spinning for
         # the rest of the meeting.
@@ -334,7 +337,8 @@ class WindowsWASAPIRecorder:
                             pass
                     return
                 except Exception as exc:  # pragma: no cover - hardware error path
-                    self._error = exc
+                    # Not `_error`: that fails the whole recording in stop(),
+                    # and the other arms, or this one reopened, still record.
                     self.dead_readers[label] = str(exc)
                     try:
                         stream.stop_stream()
@@ -342,6 +346,7 @@ class WindowsWASAPIRecorder:
                     except Exception:
                         pass
                     if reopen is None or self._stop_event.is_set():
+                        self._lost_readers.add(label)
                         return
                     # Retry inside this handler, not by falling back into the
                     # read loop: a closed stream raises again immediately and
@@ -365,6 +370,7 @@ class WindowsWASAPIRecorder:
                             continue
                         break
                     if taze is None:
+                        self._lost_readers.add(label)
                         return
                     stream = taze
                     self.recovered_readers[label] = denemeler
@@ -444,6 +450,7 @@ class WindowsWASAPIRecorder:
         self.side_files = {}
         self.dead_readers = {}
         self.recovered_readers = {}
+        self._lost_readers = set()
         self.frames_written = 0
         self._last_write = time.monotonic()
 
@@ -541,7 +548,8 @@ class WindowsWASAPIRecorder:
                             if self._main_sources_dead():
                                 # Neither side can ever deliver another frame, so
                                 # looping on is writing nothing for as long as
-                                # the meeting lasts. Leave, and let stop() raise.
+                                # the meeting lasts. Leave; stop() keeps what was
+                                # recorded and raises only if that is nothing.
                                 break
                             continue
                         wf.writeframes(
@@ -748,11 +756,15 @@ class WindowsWASAPIRecorder:
         self._frozen_loopback_peaks = value
 
     def _main_sources_dead(self) -> bool:
-        """True when neither the mic nor the main loopback can deliver another frame."""
-        if "mic" not in self.dead_readers:
+        """True when neither the mic nor the main loopback can deliver another frame.
+
+        An arm still being reopened does not count. After a sleep both are down
+        at once, and leaving then ended the file although both came back.
+        """
+        if "mic" not in self._lost_readers:
             return False
         main = self._sys_names[0] if self._sys_names else None
-        return bool(main) and main in self.dead_readers
+        return bool(main) and main in self._lost_readers
 
     @property
     def health_problem(self) -> str | None:
@@ -863,6 +875,8 @@ class WindowsWASAPIRecorder:
 
         if self._error is not None:
             raise RuntimeError(f"WASAPI kayit hatasi: {self._error}") from self._error
+        if self.frames_written == 0 and self.dead_readers:
+            raise RuntimeError(f"WASAPI kayit hatasi: {self.health_problem}")
         if not output.exists() or output.stat().st_size == 0:
             raise RuntimeError(f"Kayit dosyasi olusturulamadi: {output}")
         return output
