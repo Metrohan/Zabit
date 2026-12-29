@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from zabit.config import VaultConfig
@@ -81,8 +82,14 @@ def render_meeting_note(
     *,
     matched_project: str,
     language: str = "en",
+    created: str | None = None,
 ) -> str:
-    """Render the full Markdown note for the vault."""
+    """Render the full Markdown note for the vault.
+
+    `date` is the day of the meeting; `created` and `modified` are about the
+    note itself, which may be written days later from a recovered recording.
+    """
+    today = date.today().isoformat()
     attendees_yaml = ", ".join(metadata.attendees) if metadata.attendees else ""
     is_tr = language.lower().startswith("tr")
     transcript_label = "Ham Transkript" if is_tr else "Raw Transcript"
@@ -91,6 +98,9 @@ def render_meeting_note(
         "---",
         f"title: {metadata.title}",
         f"date: {metadata.date}",
+        f"created: {created or today}",
+        f"modified: {today}",
+        "status: active",
         f"project: {matched_project}",
         f"attendees: [{attendees_yaml}]",
         f"summarizer: {summary.provider_used or 'claude'}",
@@ -115,6 +125,15 @@ def render_meeting_note(
         "",
     ]
     return "\n".join(lines)
+
+
+def _created_of(note_path: Path) -> str | None:
+    """The `created` day in an existing note's frontmatter, if it carries one."""
+    if not note_path.exists():
+        return None
+    header = re.match(r"---\n(.*?)\n---\n", note_path.read_text(encoding="utf-8"), re.S)
+    found = re.search(r"^created: *(\d{4}-\d{2}-\d{2})$", header.group(1), re.M) if header else None
+    return found.group(1) if found else None
 
 
 def _format_todo_line(task: ActionItem, note_stem: str, *, language: str = "en") -> str:
@@ -263,6 +282,7 @@ def write_to_vault(
         transcript,
         matched_project=matched_project,
         language=language,
+        created=_created_of(replace) if replace else None,
     )
     if vault_cfg.avoid_em_dash:
         note_content = enforce_no_em_dash(note_content)
