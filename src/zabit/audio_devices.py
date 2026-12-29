@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from typing import Any
+
+from zabit._portaudio import portaudio
 from zabit import _proc
 from zabit._tools import find_tool
 
@@ -96,32 +99,33 @@ def list_audio_devices() -> dict[str, list[dict[str, object]]]:
         except ImportError:
             return {"microphones": [], "monitors": []}
 
-        pa = pyaudio.PyAudio()
-        mics_out: list[dict[str, object]] = []
-        mons_out: list[dict[str, object]] = []
-        try:
-            wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-            def_in = int(wasapi["defaultInputDevice"])
-            def_out = int(wasapi["defaultOutputDevice"])
-            for idx in range(pa.get_device_count()):
-                dev = pa.get_device_info_by_index(idx)
-                if dev.get("hostApi") != wasapi["index"]:
-                    continue
-                if dev.get("isLoopbackDevice"):
-                    mons_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": False})
-                elif int(dev.get("maxInputChannels", 0)) > 0:
-                    # The name and not the index: the recorder looks a device up
-                    # by name, so an index saved here never matched anything and
-                    # the recording fell back to the default microphone.
-                    mics_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": idx == def_in})
-            if mons_out and def_out >= 0:
-                def_out_name = str(pa.get_device_info_by_index(def_out)["name"])
-                for m in mons_out:
-                    if def_out_name in str(m["label"]):
-                        m["is_default"] = True
-                        break
-        finally:
-            pa.terminate()
+        with portaudio():
+            pa = pyaudio.PyAudio()
+            mics_out: list[dict[str, object]] = []
+            mons_out: list[dict[str, object]] = []
+            try:
+                wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+                def_in = int(wasapi["defaultInputDevice"])
+                def_out = int(wasapi["defaultOutputDevice"])
+                for idx in range(pa.get_device_count()):
+                    dev = pa.get_device_info_by_index(idx)
+                    if dev.get("hostApi") != wasapi["index"]:
+                        continue
+                    if dev.get("isLoopbackDevice"):
+                        mons_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": False})
+                    elif int(dev.get("maxInputChannels", 0)) > 0:
+                        # The name and not the index: the recorder looks a device up
+                        # by name, so an index saved here never matched anything and
+                        # the recording fell back to the default microphone.
+                        mics_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": idx == def_in})
+                if mons_out and def_out >= 0:
+                    def_out_name = str(pa.get_device_info_by_index(def_out)["name"])
+                    for m in mons_out:
+                        if def_out_name in str(m["label"]):
+                            m["is_default"] = True
+                            break
+            finally:
+                pa.terminate()
         return {"microphones": mics_out, "monitors": mons_out}
 
     return {"microphones": [], "monitors": []}
@@ -156,6 +160,23 @@ def levels_from_pcm16(samples: array.array) -> dict[str, float | int | bool]:
     }
 
 
+def _find_microphone(pa: Any, wasapi_type: int, source_id: str | None) -> dict[str, Any]:
+    """The WASAPI microphone with this name, or the default one for no name."""
+    wasapi = pa.get_host_api_info_by_type(wasapi_type)
+    wanted = (source_id or "").strip().casefold()
+    if not wanted:
+        return pa.get_device_info_by_index(int(wasapi["defaultInputDevice"]))
+    for idx in range(pa.get_device_count()):
+        dev = pa.get_device_info_by_index(idx)
+        if (
+            dev.get("hostApi") == wasapi["index"]
+            and int(dev.get("maxInputChannels", 0)) > 0
+            and wanted in str(dev["name"]).casefold()
+        ):
+            return dev
+    raise RuntimeError(f"Mikrofon bulunamadı: {source_id}")
+
+
 def _measure_windows(source_id: str | None, duration: float) -> dict[str, float | int | str]:
     """Listen to a microphone through WASAPI for a moment."""
     try:
@@ -163,42 +184,31 @@ def _measure_windows(source_id: str | None, duration: float) -> dict[str, float 
     except ImportError as exc:
         raise RuntimeError('pyaudiowpatch kurulu değil: pip install -e ".[windows]"') from exc
 
-    pa = pyaudio.PyAudio()
-    try:
-        wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-        dev = pa.get_device_info_by_index(int(wasapi["defaultInputDevice"]))
-        wanted = (source_id or "").strip().casefold()
-        if wanted:
-            for idx in range(pa.get_device_count()):
-                aday = pa.get_device_info_by_index(idx)
-                if (
-                    aday.get("hostApi") == wasapi["index"]
-                    and int(aday.get("maxInputChannels", 0)) > 0
-                    and wanted in str(aday["name"]).casefold()
-                ):
-                    dev = aday
-                    break
-            else:
-                raise RuntimeError(f"Mikrofon bulunamadı: {source_id}")
-        rate = int(dev["defaultSampleRate"])
-        frames = max(1, rate // 10)
-        samples = array.array("h")
-        stream = pa.open(
-            format=pyaudio.paInt16,
-            channels=int(dev["maxInputChannels"]),
-            rate=rate,
-            input=True,
-            input_device_index=int(dev["index"]),
-            frames_per_buffer=frames,
-        )
+    with portaudio():
+        pa = pyaudio.PyAudio()
         try:
-            for _ in range(int(max(0.5, min(5.0, duration)) * 10)):
-                samples.frombytes(stream.read(frames, exception_on_overflow=False))
-        finally:
-            stream.stop_stream()
-            stream.close()
+            dev = _find_microphone(pa, pyaudio.paWASAPI, source_id)
+            rate = int(dev["defaultSampleRate"])
+            frames = max(1, rate // 10)
+            stream = pa.open(
+                format=pyaudio.paInt16,
+                channels=int(dev["maxInputChannels"]),
+                rate=rate,
+                input=True,
+                input_device_index=int(dev["index"]),
+                frames_per_buffer=frames,
+            )
+        except BaseException:
+            pa.terminate()
+            raise
+    samples = array.array("h")
+    try:
+        for _ in range(int(max(0.5, min(5.0, duration)) * 10)):
+            samples.frombytes(stream.read(frames, exception_on_overflow=False))
     finally:
-        pa.terminate()
+        with portaudio():
+            stream.close()
+            pa.terminate()
     result: dict[str, float | int | str] = dict(levels_from_pcm16(samples))
     result["source"] = str(dev["name"])
     return result
