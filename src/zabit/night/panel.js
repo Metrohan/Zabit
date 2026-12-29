@@ -72,6 +72,7 @@
       this.mq = window.matchMedia("(prefers-reduced-motion: reduce)");
       this.mount(document.getElementById("panel"), document.body);
       setInterval(() => { if (document.hidden) return; const d = this.state.mod; this.vurus = (this.vurus || 0) + 1; if (d === "kayit" || d === "isle" || this.kayan >= 0 || this.vurus % 2) this.ciz(); }, 100);
+      setInterval(() => { if (!document.hidden) this.oyunKare(); }, 50);
       const loop = async (ms, job) => { for (;;) { if (!document.hidden) await job(); await new Promise((r) => setTimeout(r, ms)); } };
       loop(STATUS_MS, () => this.durumAl());
       loop(LIVE_MS, () => (this.state.mod === "kayit" ? this.canliAl() : null));

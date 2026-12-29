@@ -113,7 +113,7 @@ def test_page_and_assets_are_served_and_name_no_other_host(panel):
     assert client.get("/night/../web_ui.py").status_code == 404
     assert client.get("/night/index.html").status_code == 404
     # Everything stays local: nothing in the page may be fetched from elsewhere.
-    for name in ("index.html", "runtime.js", "scene.js", "panel.js"):
+    for name in ("index.html", "runtime.js", "game.js", "scene.js", "panel.js"):
         text = (NIGHT / name).read_text(encoding="utf-8")
         assert not re.findall(r"""(?:src|href)=["']https?:|url\(["']?https?:|fetch\(["']https?:""", text), name
 

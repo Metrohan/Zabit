@@ -35,6 +35,7 @@ CALENDAR_WINDOW_MINUTES = 12 * 60
 # A fixed list and not a folder listing: a request can only ever name one of these.
 ASSETS = {
     "runtime.js": "text/javascript; charset=utf-8",
+    "game.js": "text/javascript; charset=utf-8",
     "scene.js": "text/javascript; charset=utf-8",
     "english.js": "text/javascript; charset=utf-8",
     "panel.js": "text/javascript; charset=utf-8",

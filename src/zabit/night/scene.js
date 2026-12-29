@@ -13,11 +13,23 @@ window.NightScene = class extends TemplatePanel {
     this.setSahne = (el) => { this.cv = el; }; this.setIz = (el) => { this.izcv = el; };
   }
   ara2(ad, w, h) { if (!this.tuval[ad]) { const c = document.createElement('canvas'); c.width = w; c.height = h; this.tuval[ad] = c; } const g = this.tuval[ad].getContext('2d'); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.clearRect(0, 0, w, h); g.imageSmoothingEnabled = false; return g; }
+  // oyunun saati: sekme gizliyken ya da kayit surerken durur, kaldigi yerden surer
+  oyunSn() {
+    if (this.mq && this.mq.matches) return window.NightGame.STILL; const n = performance.now(), d = n - (this.oyunAn || n); this.oyunAn = n; this.oyunT = ((this.oyunT || 0) + Math.min(d, 250) / 1000) % window.NightGame.TOTAL; return this.oyunT;
+  }
+  // iki tam cizim arasinda yalniz ekranlar yenilenir, odanin geri kalani ayni kalir
+  oyunKare() {
+    if (this.state.mod !== 'bos' || this.kayan >= 0 || !this.cv || !this.yuklendi || (this.mq && this.mq.matches)) return; const g = this.cv.getContext('2d');
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.beginPath(); g.rect(776, 200, 456, 244); g.clip(); this.odaCiz(g); g.restore();
+  }
   ciz() {
     const sakin = this.mq && this.mq.matches; if (!sakin) this.kare += this.state.mod === 'bos' || this.state.mod === 'bitti' ? 2 : 1;
     const iz = [this.izcv, this.trail, this.trail.length, this.state.mod, this.state.isaretler, this.state.bosluk, this.state.kesikBas]; if (!this.izOnce || iz.some((v, i) => v !== this.izOnce[i])) { this.izOnce = iz; this.cizIz(); }
     if (!this.cv || !this.yuklendi) return;
-    const s = this.state, k = this.kare, W = 1536, H = 864, g = this.cv.getContext('2d');
+    this.odaCiz(this.cv.getContext('2d'));
+  }
+  odaCiz(g) {
+    const sakin = this.mq && this.mq.matches, s = this.state, k = this.kare, W = 1536, H = 864;
     const kesik = s.kesikBas !== null, yaz = s.mod === 'kayit' && !kesik;
     const kr = sakin ? 0 : yaz ? [0, 1, 0, 1, 1, 0, 2, 2, 0, 1, 0, 0, 1, 2][Math.floor(k * .6) % 14] : (Math.floor(k / 16) % 2 ? 3 : 0);
     const son = this.trail[this.trail.length - 1] || [0, 0], ses = Math.max(son[0], son[1]);
@@ -97,8 +109,10 @@ window.NightScene = class extends TemplatePanel {
       for (let i = 0; i < 8; i++) f('#2b8f7c', 29 + i / 2, 36 + i / 2, 1.5, 2.5); for (let i = 0; i < 18; i++) f('#2b8f7c', 33 + i / 2, 39.5 - i / 2, 1.5, 2.5);
       for (let i = 0; i < 3; i++) { m('#fff6dc', 4, 9 + i * 15, 16, 11); m('#c9a770', 6, 12 + i * 15, 9, 1); m('#d8c398', 6, 15 + i * 15, 12, 1); }
     } else {
-      zemin('#141b4a', '#24307a'); [7, 16, 26, 14, 7].forEach((h, i) => { const z = h * (.8 + .2 * Math.sin(k / 9 + i)); f('#8ea6ff', 25 + i * 5, 27 - z / 2, 3, z); });
-      m('#33408c', 4, 10, 16, 2); m('#33408c', 4, 15, 11, 2); m('#8ea6ff', 4, 49, 9 + 6 * Math.sin(k / 12), 2);
+      // bosta: buyuk ekranda dongulu oyun, kucuk ekranda o an tasinan sesler
+      const o = window.NightGame, t = this.oyunSn(); q.setTransform(1, 0, 0, 1, 0, 0); q.drawImage(o.draw(t), 4, 16, o.W * 2, o.H * 2); q.setTransform(4, 0, 0, 4, -776, -200);
+      m('#141b4a', 0, 0, 25, 59); m('#24307a', 0, 0, 25, 5); const tasinan = o.carried(t);
+      for (let i = 0; i < 5; i++) { const y = 47 - i * 9, dolu = i < tasinan; m('#0d1236', 4, y - 4, 16, 8); for (let j = 0; j < 4; j++) { const h = dolu ? 3 + 2 * Math.sin(t * 7 + j * 1.9 + i) : 1; m(dolu ? '#ffe9a8' : '#33408c', 6 + j * 3.5, y - h / 2, 2, h); } }
     }
   }
   cizIz() {
