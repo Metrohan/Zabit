@@ -16,7 +16,11 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from zabit.audio_devices import list_audio_devices, measure_audio_level
-from zabit.calendar_watcher import authenticate_google_calendar
+from zabit.calendar_watcher import (
+    authenticate_google_calendar,
+    google_client_problem,
+    has_google_client,
+)
 from zabit import datastore
 from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
@@ -206,7 +210,9 @@ class WebUIServer:
                 "api_model": resolved.api_model,
             },
             "google": {
-                "has_credentials": cfg.calendar.credentials_file.exists(),
+                "has_credentials": has_google_client(cfg.calendar.credentials_file),
+                "credentials_unusable": cfg.calendar.credentials_file.exists()
+                and not has_google_client(cfg.calendar.credentials_file),
                 "is_authenticated": cfg.calendar.token_file.exists(),
                 "credentials_path": str(cfg.calendar.credentials_file),
                 "token_path": str(cfg.calendar.token_file),
@@ -414,8 +420,9 @@ class WebUIServer:
         except json.JSONDecodeError as exc:
             raise ValueError("Geçerli bir JSON dosyası değil.") from exc
 
-        if not isinstance(parsed, dict) or ("installed" not in parsed and "web" not in parsed):
-            raise ValueError("Google OAuth Desktop credentials.json biçimi geçersiz ('installed' anahtarı yok).")
+        problem = google_client_problem(parsed)
+        if problem:
+            raise ValueError(problem)
 
         dest = self.controller.cfg.calendar.credentials_file
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -428,6 +435,8 @@ class WebUIServer:
     def start_google_login(self) -> None:
         if self.controller.cfg.is_offline:
             raise ValueError("Offline mode is on: Google sign-in is disabled.")
+        if not has_google_client(self.controller.cfg.calendar.credentials_file):
+            raise ValueError("Önce Google Cloud'dan indirdiğin kimlik dosyasını yükle.")
         with self._auth_lock:
             if self._auth_in_progress:
                 return
@@ -599,7 +608,8 @@ class WebUIServer:
                 return data
 
             def do_GET(self) -> None:
-                if self.path in ("/", "/index.html"):
+                url = urlsplit(self.path)
+                if url.path == "/classic":
                     html = render_dashboard_html(
                         server_ref.csrf_token, server_ref.instance_id
                     ).encode("utf-8")
@@ -611,8 +621,8 @@ class WebUIServer:
                     self.wfile.write(html)
                     return
 
-                url = urlsplit(self.path)
-                if url.path == "/night":
+                # "/night" was the address while this panel was the second one.
+                if url.path in ("/", "/index.html", "/night"):
                     self._send_bytes(
                         render_night_html(server_ref.csrf_token, server_ref.instance_id),
                         "text/html; charset=utf-8",

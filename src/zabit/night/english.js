@@ -36,11 +36,9 @@ window.NIGHT_ENGLISH = {
   "Giriş yapılmadı": "Not signed in",
   "Kimlik dosyası hazır. Google ile giriş yapınca toplantıların görünür.": "The credentials file is ready. Sign in with Google to see your meetings.",
   "Onay bekleniyor": "Waiting for approval",
-  "Google penceresi tarayıcında açıldı.": "The Google window is open in your browser.",
   "Bağlantı koptu": "Connection lost",
   "İznin süresi dolmuş. Yeniden giriş yap.": "The permission has expired. Sign in again.",
   "Kimlik dosyası yok": "No credentials file",
-  "Önce Google Cloud’dan indirdiğin credentials.json dosyasını yükle.": "First upload the credentials.json file you downloaded from Google Cloud.",
   "Kimlik dosyası yükle": "Upload credentials file",
   "Kimlik dosyasını değiştir": "Replace credentials file",
   "Kimlik dosyası kaydedildi": "Credentials file saved",
@@ -246,5 +244,10 @@ window.NIGHT_ENGLISH = {
   "Ses boşluğu ölçülmemiş": "Sound gaps were not measured",
   " yerde ses boşluğu var, sessizlik de olabilir": " sound gaps, some may be silence",
   "Kayıt sürerken seviyeler yukarıda": "Levels are shown above while recording",
-  "Ses gelmedi, yeniden dene": "No sound, try again"
+  "Ses gelmedi, yeniden dene": "No sound, try again",
+  "Google penceresi tarayıcında açıldı. Beş dakika içinde onaylamazsan giriş iptal olur.": "The Google window is open in your browser. Sign-in is cancelled if you do not approve within five minutes.",
+  "Google Cloud’da türü “Masaüstü uygulaması” olan bir kimlik oluştur, JSON dosyasını indirip buraya yükle.": "In Google Cloud, create a client of type “Desktop app”, download its JSON file and upload it here.",
+  "Kimlik dosyası geçersiz": "Client file is not valid",
+  "Google Cloud’u aç": "Open Google Cloud",
+  "Kayıtlı dosya gerçek bir Google kimliği değil. Google Cloud’da türü “Masaüstü uygulaması” olan bir kimlik oluştur, JSON dosyasını indirip buraya yükle.": "The saved file is not a real Google client. In Google Cloud, create a client of type “Desktop app”, download its JSON file and upload it here."
 };

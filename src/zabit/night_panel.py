@@ -1,7 +1,7 @@
 """What the night panel needs beyond the classic one: a sound trace, upcoming
 meetings, recordings with their real titles, and the page's own files.
 
-The classic panel at "/" keeps working on its own; this one is served at "/night".
+This is the panel at "/"; the classic one keeps working on its own at "/classic".
 """
 
 from __future__ import annotations

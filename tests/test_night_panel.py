@@ -101,7 +101,9 @@ def _finish(ctrl):
 
 def test_page_and_assets_are_served_and_name_no_other_host(panel):
     _ctrl, server, client, _seen = panel
-    page = client.get("/night")
+    page = client.get("/")
+    assert client.get("/night").text == page.text
+    assert "window.ZABIT" not in client.get("/classic").text
     assert page.status_code == 200
     assert server.csrf_token in page.text and "__CSRF_TOKEN__" not in page.text
     for name, kind in night_panel.ASSETS.items():
@@ -314,6 +316,23 @@ def test_a_dead_token_never_opens_a_browser(tmp_path, monkeypatch):
     token.write_text("{}")
     with pytest.raises(CalendarSignInNeeded):
         saved_calendar_service(token)
+
+
+def test_a_sign_in_nobody_answers_gives_the_button_back(tmp_path, monkeypatch):
+    pytest.importorskip("google_auth_oauthlib")
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    from zabit.calendar_watcher import authenticate_google_calendar
+
+    class _Flow:
+        def run_local_server(self, *, port, timeout_seconds):
+            assert timeout_seconds == 300
+            raise AttributeError("timed out")
+
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", lambda *_a: _Flow())
+    (tmp_path / "c.json").write_text("{}")
+    with pytest.raises(RuntimeError, match="Beş dakika"):
+        authenticate_google_calendar(tmp_path / "c.json", tmp_path / "t.json")
 
 
 def test_settings_reach_the_file_and_start_the_calendar_watch(tmp_path, monkeypatch):

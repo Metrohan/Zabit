@@ -290,7 +290,8 @@ def test_the_panel_can_toggle_a_new_recording_during_processing(pipeline, panel)
 
 def test_every_answer_names_the_run_the_page_was_served_by(panel, tmp_path):
     server, client = panel
-    page_id = re.search(r'const INSTANCE_ID = "([^"]+)"', client.get("/").text).group(1)
+    page_id = re.search(r'const INSTANCE_ID = "([^"]+)"', client.get("/classic").text).group(1)
+    assert f'instance: "{page_id}"' in client.get("/").text
     assert page_id == client.get("/api/status").json()["instance_id"]
     assert page_id == client.get("/api/levels").json()["instance_id"]
     other = WebUIServer(server.controller, config_path=tmp_path / "b.toml", port=0)

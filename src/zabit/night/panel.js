@@ -103,7 +103,7 @@
       if (isler) this.gordu = true;
       const yeni = { st, koptu: false, mod, adim: isler && !kayit ? n.stage * 3 + 1 : 0, kuyruk: isler && kayit ? n.stage * 15 + 7 : null };
       const g = st.google, t = n.calendar.state;
-      yeni.google = g.auth_in_progress ? "bekliyor" : !g.is_authenticated ? (g.has_credentials ? "hazir" : "yok") : t === "expired" ? "doldu" : t === "unreachable" ? "ulasilmiyor" : t === "unknown" ? "bakiliyor" : t === "offline" ? "cevrimdisi" : "bagli";
+      yeni.google = g.auth_in_progress ? "bekliyor" : !g.is_authenticated ? (g.has_credentials ? "hazir" : g.credentials_unusable ? "gecersiz" : "yok") : t === "expired" ? "doldu" : t === "unreachable" ? "ulasilmiyor" : t === "unknown" ? "bakiliyor" : t === "offline" ? "cevrimdisi" : "bagli";
       if (kayit || once?.state === "recording") {
         if (kayit) {
           yeni.isaretler = n.marks.map((m) => ({ id: m.id, t: m.at, ad: this.yazilan[m.id] ?? m.label }));
@@ -254,11 +254,13 @@
       const dis = this.disari(s), kirli = this.kirli(s), adlar = { claude: "Claude", codex: "Codex", ollama: "Ollama", "openai-api": c("Başka bir API") };
       const gd = {
         bagli: ["Bağlı", "#8fe8b4", "Takvimin yalnız okunuyor, Zabıt ona bir şey yazmıyor."], hazir: ["Giriş yapılmadı", "#ffc04d", "Kimlik dosyası hazır. Google ile giriş yapınca toplantıların görünür."],
-        bekliyor: ["Onay bekleniyor", "#ffe27a", "Google penceresi tarayıcında açıldı."], bakiliyor: ["Bağlantı denetleniyor", "#ffe27a", "Takvim okunuyor."], doldu: ["Bağlantı koptu", "#ffaaa3", "İznin süresi dolmuş. Yeniden giriş yap."],
-        ulasilmiyor: ["Google yanıt vermiyor", "#ffaaa3", "Bir dakika içinde kendiliğinden yeniden denenir."], cevrimdisi: ["Çevrimdışı", "#bdbde6", "Çevrimdışı çalışırken takvim okunmaz."], yok: ["Kimlik dosyası yok", "#ffaaa3", "Önce Google Cloud’dan indirdiğin credentials.json dosyasını yükle."],
+        bekliyor: ["Onay bekleniyor", "#ffe27a", "Google penceresi tarayıcında açıldı. Beş dakika içinde onaylamazsan giriş iptal olur."], bakiliyor: ["Bağlantı denetleniyor", "#ffe27a", "Takvim okunuyor."], doldu: ["Bağlantı koptu", "#ffaaa3", "İznin süresi dolmuş. Yeniden giriş yap."],
+        ulasilmiyor: ["Google yanıt vermiyor", "#ffaaa3", "Bir dakika içinde kendiliğinden yeniden denenir."], cevrimdisi: ["Çevrimdışı", "#bdbde6", "Çevrimdışı çalışırken takvim okunmaz."], yok: ["Kimlik dosyası yok", "#ffaaa3", "Google Cloud’da türü “Masaüstü uygulaması” olan bir kimlik oluştur, JSON dosyasını indirip buraya yükle."],
+        gecersiz: ["Kimlik dosyası geçersiz", "#ffaaa3", "Kayıtlı dosya gerçek bir Google kimliği değil. Google Cloud’da türü “Masaüstü uygulaması” olan bir kimlik oluştur, JSON dosyasını indirip buraya yükle."],
       }[s.google];
-      const yukle = dg(s.google === "yok" ? "Kimlik dosyası yükle" : "Kimlik dosyasını değiştir", () => this.dosya.click()), cikis = dg("Çıkış yap", () => this.yap(() => ask("/api/google/logout", {}), "Google Takvim’den çıkıldı")), gir = (a) => dg(a, () => this.googleGir());
-      const gdug = { bagli: [cikis, yukle], hazir: [gir("Google ile giriş yap"), yukle], bekliyor: [], bakiliyor: [cikis], doldu: [gir("Yeniden giriş yap"), cikis], ulasilmiyor: [cikis], cevrimdisi: [], yok: [yukle] }[s.google];
+      const yukle = dg(s.google === "yok" || s.google === "gecersiz" ? "Kimlik dosyası yükle" : "Kimlik dosyasını değiştir", () => this.dosya.click()), cikis = dg("Çıkış yap", () => this.yap(() => ask("/api/google/logout", {}), "Google Takvim’den çıkıldı")), gir = (a) => dg(a, () => this.googleGir());
+      const bulut = dg("Google Cloud’u aç", () => window.open("https://console.cloud.google.com/auth/clients", "_blank", "noopener"));
+      const gdug = { bagli: [cikis, yukle], hazir: [gir("Google ile giriş yap"), yukle], bekliyor: [], bakiliyor: [cikis], doldu: [gir("Yeniden giriş yap"), cikis], ulasilmiyor: [cikis], cevrimdisi: [], yok: [yukle, bulut], gecersiz: [yukle, bulut] }[s.google];
 
       const oran = (v) => (v == null ? 0 : Math.max(0, Math.min(100, (v + 70) / 0.7))), dy = (v) => (v == null ? "-∞" : Math.round(v));
       const kanal = (ad, k) => { const rk = k.silent ? "#ffaaa3" : k.weak ? "#ffc04d" : "#8fe8b4"; return { ad: c(ad), renk: rk, hukum: c(k.silent ? "Sessiz" : k.weak ? "Çok zayıf" : "İyi"), dolu: { height: "100%", width: oran(k.live_rms_db) + "%", background: rk }, tepe: { position: "absolute", top: 0, bottom: 0, width: "3px", left: oran(k.peak_db) + "%", background: "#ffffff" }, sayi: [["şimdi", k.live_rms_db], ["ortalama", k.rms_db], ["tepe", k.peak_db]].map(([p, v]) => c(p) + " " + dy(v)).join(", ") + " dBFS" }; };

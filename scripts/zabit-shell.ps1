@@ -81,7 +81,7 @@ function Repair-ZabitRuntime {
     param($Ayar, [string]$Url)
     try {
         $html = (Invoke-WebRequest -Uri "$Url/" -TimeoutSec 8 -UseBasicParsing).Content
-        if ($html -notmatch 'const CSRF_TOKEN = "([^"]+)"') { return $false }
+        if ($html -notmatch '(?:const CSRF_TOKEN = |csrf: )"([^"]+)"') { return $false }
         $token = $Matches[1]
         $surecId = (Get-NetTCPConnection -LocalPort $Ayar.Port -State Listen -ErrorAction SilentlyContinue |
                     Select-Object -First 1).OwningProcess
