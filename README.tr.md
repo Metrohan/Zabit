@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-![Zabıt Gece Paneli — Yerel Kontrol Paneli](docs/dashboard.png)
+![Zabıt Gece Paneli Demo](docs/demo.gif)
 
 **Windows ve Linux** uyumlu, yerel öncelikli toplantı ses kaydı, donanıma göre seçilebilir Whisper transkripsiyonu, çoklu LLM özetleme (`Claude CLI` / `Codex CLI` / `Ollama` / `OpenAI-uyumlu API`) ve **Obsidian / Markdown** ikinci beyin entegrasyonu.
 

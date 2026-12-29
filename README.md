@@ -13,7 +13,7 @@
 
 [Türkçe Dokümantasyon (README.tr.md)](README.tr.md)
 
-![Zabıt Night Panel — Local Control Panel](docs/dashboard.png)
+![Zabıt Night Panel Demo](docs/demo.gif)
 
 ---
 
