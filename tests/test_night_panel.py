@@ -387,3 +387,42 @@ def test_a_microphone_picked_by_name_opens_through_wasapi():
 
     assert _pick_device(_Pa(), "mic a", inputs_only=True, host_api=2)["index"] == 2
     assert _pick_device(_Pa(), "mic b", inputs_only=True, host_api=2) is None
+
+
+def test_disabling_calendar_stops_background_polls(tmp_path, monkeypatch):
+    token = tmp_path / "token.json"
+    token.write_text("{}")
+    cfg = AppConfig(
+        vault=VaultConfig(path=tmp_path, auto_sync=False),
+        calendar=CalendarConfig(enabled=False, token_file=token),
+    )
+    daemon = MeetingDaemon(cfg, controller=PipelineController(cfg, notifier=_Quiet()))
+    called = []
+    monkeypatch.setattr(daemon, "poll_once", lambda: called.append(True) or 0)
+    monkeypatch.setattr(daemon._stop_event, "wait", lambda _timeout=None: daemon._stop_event.set())
+    daemon._poll_loop()
+    assert called == []
+
+
+def test_background_watcher_never_opens_interactive_sign_in(tmp_path, monkeypatch):
+    from zabit import calendar_watcher
+
+    token = tmp_path / "token.json"
+    token.write_text("{}")
+    cfg = AppConfig(
+        vault=VaultConfig(path=tmp_path, auto_sync=False),
+        calendar=CalendarConfig(enabled=True, token_file=token),
+    )
+    daemon = MeetingDaemon(cfg, controller=PipelineController(cfg, notifier=_Quiet()))
+    monkeypatch.setattr(
+        calendar_watcher,
+        "authenticate_google_calendar",
+        lambda *_a, **_k: pytest.fail("interactive sign-in opened"),
+    )
+    monkeypatch.setattr(
+        calendar_watcher,
+        "saved_calendar_service",
+        lambda _p: (_ for _ in ()).throw(CalendarSignInNeeded("expired")),
+    )
+    with pytest.raises(CalendarSignInNeeded):
+        daemon.watcher._get_service()

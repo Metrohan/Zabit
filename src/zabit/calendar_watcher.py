@@ -226,9 +226,16 @@ def saved_calendar_service(token_path: Path) -> Any:
 class GoogleCalendarWatcher:
     """Polls Google Calendar for upcoming meetings (read-only)."""
 
-    def __init__(self, cfg: CalendarConfig, *, service: Any | None = None) -> None:
+    def __init__(
+        self,
+        cfg: CalendarConfig,
+        *,
+        service: Any | None = None,
+        interactive: bool = True,
+    ) -> None:
         self.cfg = cfg
         self._service = service
+        self._interactive = interactive
 
     @property
     def signed_in(self) -> bool:
@@ -241,6 +248,9 @@ class GoogleCalendarWatcher:
 
     def _get_service(self) -> Any:
         if self._service is not None:
+            return self._service
+        if not self._interactive:
+            self._service = saved_calendar_service(self.cfg.token_file)
             return self._service
         try:
             from googleapiclient.discovery import build

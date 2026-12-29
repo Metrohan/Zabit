@@ -29,7 +29,7 @@ class MeetingDaemon:
     ) -> None:
         self.cfg = cfg
         self.controller = controller or PipelineController(cfg)
-        self.watcher = watcher or GoogleCalendarWatcher(cfg.calendar)
+        self.watcher = watcher or GoogleCalendarWatcher(cfg.calendar, interactive=False)
         self.config_path = config_path
         self._stop_event = threading.Event()
         self._notified_ids: set[str] = set()
@@ -92,9 +92,8 @@ class MeetingDaemon:
             # Read every round, so a change made in the panel applies at once.
             interval = max(15, int(self.cfg.calendar.poll_interval_seconds))
             try:
-                # Without a sign-in the request below would open Google's page
-                # in the browser and wait there; the panel has a button for that.
-                if self.watcher.signed_in:
+                # Without a sign-in (or while disabled in the panel) do not poll.
+                if self.cfg.calendar.enabled and self.watcher.signed_in:
                     self.poll_once()
             except Exception as exc:
                 self._say(f"Takvim kontrol hatası: {exc}")
