@@ -13,7 +13,7 @@
 
 [Türkçe Dokümantasyon (README.tr.md)](README.tr.md)
 
-![Zabıt Local Control Panel](docs/dashboard.png)
+![Zabıt Night Panel — Local Control Panel](docs/dashboard.png)
 
 ---
 
@@ -37,6 +37,8 @@ Follow [the Linux CPU demo](docs/demo/README.md) to turn [example audio](docs/de
 
 - **Cross-Platform Dual-Channel Audio Capture (Linux & Windows):**
   - **Native (default):** Linux PipeWire/PulseAudio (`ffmpeg`) and Windows WASAPI loopback (`pyaudiowpatch`) — records your microphone on the **Left** channel and remote participants on the **Right** channel for zero-overhead speaker attribution (`Me` vs `Other`).
+  - **Device picker & resilience:** Pick microphone and system audio devices in the panel, recover recordings if a channel drops mid-call, and log audio gaps for diagnostics.
+  - **Spontaneous call detection:** Watches active microphone clients (Meet, Zoom, Teams, Discord, Slack, etc.) and asks before recording by default (`auto_start_calls = false`).
   - **OBS Studio (optional):** Built-in `obs-websocket` v5 integration (OBS 28+), switchable from the Web UI or config.
 - **Hardware-Aware Whisper Profiles (`faster-whisper` + OpenAI-compatible API):**
   - Automatically detects NVIDIA GPU & VRAM (`nvidia-smi`) and chooses the optimal profile — or pick manually:
@@ -47,35 +49,37 @@ Follow [the Linux CPU demo](docs/demo/README.md) to turn [example audio](docs/de
     | `gpu-fast` | NVIDIA GPU (e.g. RTX 3060 Ti 8 GB) | `large-v3-turbo` | `cuda` / `float16` | ~3 GB VRAM |
     | `gpu-max` | 8+ GB VRAM NVIDIA GPU | `large-v3` | `cuda` / `float16` | ~4.5 GB VRAM |
     | `custom` | Any | `tiny`..`large-v3` | `cpu` / `cuda` | Configurable |
+  - **Isolated worker process:** Local Whisper runs in a dedicated child process (`zabit.transcribers.worker`) that exits after each recording, releasing RAM and CUDA VRAM back to the OS so the background daemon stays lightweight.
   - Built-in **Silero VAD** (`vad_filter=True`) skips silence and eliminates Whisper hallucinations.
   - Optional **OpenAI-compatible Whisper API** backend (Groq, OpenAI, or self-hosted GPU Whisper server).
 - **Rate-Limit Proof Multi-LLM Summarization:**
   - Primary + automatic fallback chain: **Claude CLI** (`claude -p`) → **Codex CLI** (`codex exec`) → **Ollama** (local/offline) → **OpenAI-compatible API**.
-  - Caches raw `.transcript.txt` right next to the audio file so Whisper never has to re-run.
+  - Caches raw `.transcript.txt` right next to the audio file so Whisper never has to re-run; re-processing updates the existing note in place instead of creating duplicates.
   - If all LLMs fail, writes a clean draft note with the full transcript to your vault `Inbox/` — zero data loss.
-- **Local Web Control Panel + System Tray:**
-  - Zero-dependency offline Web UI on `http://127.0.0.1:8765` (CSRF + Origin protected) for Google Calendar OAuth sign-in, Whisper profile cards, recorder selection, and live start/stop controls.
-  - Cross-platform system tray icon (`pystray`) with live state colors (Gray = idle, Red = recording, Amber = processing).
+- **Pixel-Art Night Panel + Classic UI + System Tray:**
+  - **Main UI (`http://127.0.0.1:8765/`):** A fully offline pixel-art room with bundled typefaces (no external network requests). The room's lighting reflects what Zabıt is doing, clicking objects opens settings tabs (`Notes`, `History`, `Calendar`, `Audio`, `Transcript`, `Vault, summary`, `Privacy`, `Problems`), and the idle monitor plays an endless rooftop scene.
+  - **Live recording tools:** Dual-channel live audio trace (you on top, other side below), live meeting notes prioritized in the summary, "Mark moment" timestamps, EN/TR language switch, live privacy badge, and one-click offline toggle.
+  - **Native app window & classic panel:** `zabit ui` opens as a chromeless native `--app` window when Chromium/Edge/Brave is available (`--browser-tab` forces a regular tab). The classic dashboard remains available at `/classic`.
+  - **System tray (`pystray`):** Cross-platform tray icon with live state colors (Gray = idle, Red = recording, Amber = processing) and CSRF + Origin protected loopback API.
 - **Obsidian / Markdown Second-Brain Integration:**
   - Auto-matches meetings to existing project folders under `Projects/` (or falls back to `Inbox/`).
+  - Writes structured YAML frontmatter (`title`, `date`, `created`, `modified`, `status: active`, `project`, `attendees`, `summarizer`, `type`, `tags`) and a collapsible `<details>` raw transcript.
   - Appends only *your* action items to a `Pending-Tasks.md` approval queue in clean Markdown checkbox format.
-
-The panel is a pixel-art room: the light shows what Zabit is doing and the objects open the settings. The classic panel is at `/classic` on the same address.
 
 ## Architecture
 
 ```text
-Google Calendar (read-only OAuth2 poll)
+Google Calendar (read-only OAuth2 poll)  +  Spontaneous Call Detector
    │
    ▼  Meeting starting
-Desktop Notification ("Start / Skip") + System Tray + Local Web UI (127.0.0.1:8765)
+Desktop Notification ("Start / Skip") + System Tray + Night Panel (127.0.0.1:8765)
    │
    ▼
 Audio Recorder (Native PipeWire/WASAPI dual-channel  OR  OBS WebSocket v5)
    │
    ▼
-Whisper Transcriber (Local faster-whisper CPU/CUDA  OR  OpenAI-compatible API)
-   │  └─ Caches raw .transcript.txt next to audio
+Whisper Transcriber (Isolated local faster-whisper worker  OR  OpenAI-compatible API)
+   │  └─ Caches raw .transcript.txt next to audio & releases RAM/VRAM on exit
    ▼
 Multi-LLM Summarizer (Claude CLI -> Codex CLI -> Ollama -> OpenAI API -> Draft Fallback)
    │  └─ Prompt-injection safe <transcript> boundary
@@ -116,10 +120,11 @@ pip install -e ".[cuda,windows,tray,calendar]"
 zabit ui
 ```
 
-Opens `http://127.0.0.1:8765` in your browser where you can:
+Opens `http://127.0.0.1:8765` (as a native app window if Chromium/Edge/Brave is installed, or in your browser; classic UI at `/classic`) where you can:
 1. Inspect detected CPU/GPU hardware and pick a Whisper profile (`auto`, `cpu-fast`, `gpu-fast`, etc.).
-2. Upload your Google Cloud Desktop OAuth `credentials.json` and sign in with Google Calendar (read-only).
-3. Set your Obsidian/Markdown vault path, recorder (`native` or `obs`), and LLM fallback chain (`claude`, `codex`, `ollama`, `openai-api`).
+2. Choose your microphone and system audio devices, and watch the live dual-channel audio trace.
+3. Upload your Google Cloud Desktop OAuth `credentials.json` and sign in with Google Calendar (read-only).
+4. Set your Obsidian/Markdown vault path, recorder (`native` or `obs`), and LLM fallback chain (`claude`, `codex`, `ollama`, `openai-api`).
 
 ### 3. CLI Usage
 
@@ -128,15 +133,21 @@ zabit doctor                  # Check hardware, audio devices, ffmpeg, claude, v
 zabit profiles                # List built-in Whisper hardware profiles
 zabit init                    # Generate config.toml with auto-detected defaults
 zabit calendar-auth           # Authenticate Google Calendar (read-only)
-zabit daemon                  # Run background calendar watcher + tray + Web UI
+zabit ui                      # Open the local Night Panel (--browser-tab for regular tab)
+zabit daemon                  # Run background calendar watcher + call detector + tray + UI
+zabit toggle                  # Start/stop recording on a running daemon/ui (for hotkeys)
 zabit record --process        # Record manually and process immediately on stop
 zabit process meeting.mp4 --title "Weekly Sync" --dry-run
 ```
 
-### 4. Auto-Start on Login
+### 4. Desktop Launcher, Global Hotkey & Auto-Start
 
-- **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
-- **Windows (Startup shortcut, windowless `pythonw.exe`):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
+- **Desktop shortcut & hotkey (`zabit toggle`):**
+  - **Linux:** `bash scripts/install-linux-desktop.sh` (installs `.desktop` launcher + icon; bind `zabit toggle` to e.g. `Super+Alt+Z`)
+  - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-desktop.ps1` (Start Menu shortcuts + `Ctrl+Alt+Z` toggle hotkey)
+- **Auto-start on login:**
+  - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
+  - **Windows (Startup shortcut, windowless `pythonw.exe`):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
 
 ### 5. One-Word Recording from the Terminal (Windows)
 
@@ -174,6 +185,23 @@ A new recording can start while the previous one is still being transcribed or
 summarised. Recordings are processed one at a time, in the order they ended, so
 only one Whisper model is on the GPU.
 
+## Testing & Development
+
+Zabıt ships with a cross-platform unit test suite (230+ tests) covering audio capture & recovery, offline privacy guards, isolated Whisper workers, multi-LLM fallbacks, vault writing, calendar polling, and both the Night Panel and Classic Web UI. CI runs automatically on **Ubuntu and Windows** across **Python 3.11 and 3.12**.
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+```
+
+- Platform-specific or optional-dependency tests (e.g. Windows-only checks or `numpy`-dependent worker tests) are automatically skipped when not applicable.
+- The Night Panel frontend (`src/zabit/night/*.js`) uses plain browser JavaScript with no build step; you can syntax-check it with:
+  ```bash
+  node --check src/zabit/night/*.js
+  ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+
 ## Frequently Asked Questions (FAQ)
 
 - **Does a bot join my Google Meet, Zoom, or Microsoft Teams call?**
@@ -183,7 +211,7 @@ only one Whisper model is on the GPU.
 - **What happens if Claude hits a rate limit during summarization?**
   Zabıt caches the raw `.transcript.txt` immediately after Whisper finishes, automatically tries your fallback chain (`codex` → `ollama` → `openai-api`), and if every provider fails, writes a clean draft note with the full transcript to your `Inbox/` so you never lose a meeting.
 - **Does it work with Obsidian?**
-  Yes. Point `vault.path` to any Obsidian or plain Markdown folder. Notes include YAML frontmatter, collapsible `<details>` raw transcript, and wiki-linked tasks in `Pending-Tasks.md`.
+  Yes. Point `vault.path` to any Obsidian or plain Markdown folder. Notes include YAML frontmatter (`date`, `created`, `modified`, `status`), collapsible `<details>` raw transcript, and wiki-linked tasks in `Pending-Tasks.md`.
 
 ## Privacy Boundary, Offline Mode & Consent
 

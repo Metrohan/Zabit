@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-![Zabıt Kontrol Paneli](docs/dashboard.png)
+![Zabıt Gece Paneli — Yerel Kontrol Paneli](docs/dashboard.png)
 
 **Windows ve Linux** uyumlu, yerel öncelikli toplantı ses kaydı, donanıma göre seçilebilir Whisper transkripsiyonu, çoklu LLM özetleme (`Claude CLI` / `Codex CLI` / `Ollama` / `OpenAI-uyumlu API`) ve **Obsidian / Markdown** ikinci beyin entegrasyonu.
 
@@ -14,18 +14,23 @@
 
 - **Çift Motorlu & Çift Kanallı Ses Kaydı:**
   - **Native (varsayılan):** Linux PipeWire (`ffmpeg`) ve Windows WASAPI loopback (`pyaudiowpatch`) — mikrofonu **Sol**, sistem sesini **Sağ** kanala kaydeder; CPU'da ağır diarization olmadan *"Ben vs Karşı Taraf"* ayrımı sağlar.
+  - **Cihaz seçici & dayanıklılık:** Panelden mikrofon ve sistem sesi aygıtı seçimi, kayıt sırasında kopan ses kolunu kurtarma ve tanı amaçlı ses boşluğu loglama.
+  - **Spontan çağrı algılama:** Meet, Zoom, Teams, Discord, Slack vb. uygulamalar mikrofonu aldığında algılar; varsayılan olarak (`auto_start_calls = false`) kaydetmeden önce sorar.
   - **OBS Studio (opsiyonel):** Yerleşik `obs-websocket` v5 (OBS 28+) desteği.
 - **Donanıma Göre Whisper Profilleri (`faster-whisper` + API):**
   - NVIDIA GPU/VRAM'i otomatik algılar (`auto`): GPU'suz laptopta (`i5-12500` vb.) `cpu-fast` (`small`, `int8`), RTX 3060 Ti (8 GB) gibi GPU'larda `gpu-fast` (`large-v3-turbo`, `cuda`, `float16`) seçer.
+  - **Ayrı süreçte lokal transkripsiyon:** Yerel Whisper ayrı bir alt süreçte (`zabit.transcribers.worker`) koşar ve bitince kapanarak RAM/VRAM'i işletim sistemine geri verir; arka plandaki daemon belleği şişmez.
   - Silero VAD (`vad_filter=True`) sessizlikleri atlayıp halüsinasyonu önler.
   - İsteğe bağlı OpenAI-uyumlu API (Groq, OpenAI veya self-hosted GPU sunucusu).
 - **Limit Korumalı Çoklu Özetleyici (Fallback):**
   - `claude` limiti dolarsa sırayla `codex`, yerel `ollama` veya `openai-api` motorlarına geçer.
-  - Whisper çıktısı hemen `.transcript.txt` olarak önbelleklenir; tüm LLM'ler başarısız olsa bile ham transkript `Inbox` altına taslak olarak kaydedilir.
-- **Yerel Web Kontrol Paneli (`127.0.0.1:8765`) + Sistem Tepsisi:**
-  - Google Calendar (`calendar.readonly`) OAuth girişi, Whisper profil kartları, Native/OBS seçimi ve canlı kayıt kontrolü.
-
-Panel piksel çizim bir oda: odanın ışığı Zabıt'ın ne yaptığını gösterir, eşyalar ayarları açar. Klasik panel aynı adreste `/classic` yolunda durur.
+  - Whisper çıktısı hemen `.transcript.txt` olarak önbelleklenir; yeniden işleme mevcut notu yerinde günceller; tüm LLM'ler başarısız olsa bile ham transkript `Inbox` altına taslak olarak kaydedilir.
+- **Piksel Çizim Gece Paneli + Klasik Panel + Sistem Tepsisi:**
+  - **Ana panel (`http://127.0.0.1:8765/`):** Yerleşik yazı tipleriyle tamamen çevrimdışı çalışan piksel çizim oda. Odanın ışığı Zabıt'ın ne yaptığını gösterir, eşyalar ayar sekmelerini açar (`Notes`, `History`, `Calendar`, `Audio`, `Transcript`, `Vault, summary`, `Privacy`, `Problems`), boşta monitörde sonsuz çatı hikayesi oynar.
+  - **Canlı kayıt araçları:** Çift kanallı canlı ses izi (üstte sen, altta karşı taraf), özette önceliklendirilen canlı toplantı notları, an işaretleme ("Mark moment"), TR/EN arayüz seçimi, canlı gizlilik rozeti ve tek tıkla offline modu.
+  - **Uygulama penceresi & klasik panel:** `zabit ui` Chromium/Edge/Brave varsa yerel `--app` penceresi açar (`--browser-tab` tarayıcı sekmesi zorlar). Klasik panel aynı adreste `/classic` yolunda çalışır.
+- **Obsidian / Markdown Entegrasyonu:**
+  - `date`, `created`, `modified`, `status: active` alanlı YAML frontmatter, katlanabilir `<details>` ham transkript ve `Pending-Tasks.md` onay kuyruğu.
 
 ## Hızlı Kurulum
 
@@ -52,16 +57,21 @@ zabit ui
 ```bash
 zabit doctor            # Donanım, GPU/VRAM, ses kaynakları ve araç kontrolü
 zabit profiles          # Hazır Whisper profilleri
-zabit ui                # Yerel web kontrol panelini aç (127.0.0.1:8765)
-zabit daemon            # Takvim izleyici + sistem tepsisi + web paneli
+zabit ui                # Yerel gece panelini aç (127.0.0.1:8765; klasik: /classic)
+zabit daemon            # Takvim izleyici + çağrı algılama + sistem tepsisi + web paneli
+zabit toggle            # Çalışan daemon/ui kaydını başlat/durdur (kısayol için)
 zabit record --process  # Manuel kaydet ve bitince işle
 zabit process kayit.mp4 --title "Haftalık" --dry-run
 ```
 
-## Açılışta Otomatik Başlatma
+## Masaüstü Kısayolu ve Açılışta Otomatik Başlatma
 
-- **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
-- **Windows (Başlangıç klasörü):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
+- **Masaüstü başlatıcı & küresel kısayol (`zabit toggle`):**
+  - **Linux:** `bash scripts/install-linux-desktop.sh` (`.desktop` başlatıcı + simge; `zabit toggle` komutunu ör. `Super+Alt+Z` kısayoluna bağlayabilirsin)
+  - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-desktop.ps1` (Başlat Menüsü + `Ctrl+Alt+Z` kısayolu)
+- **Açılışta otomatik başlatma:**
+  - **Linux (`systemd --user`):** `bash scripts/install-linux-systemd.sh`
+  - **Windows (Başlangıç klasörü):** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-startup.ps1`
 
 ### Terminalden tek kelimeyle kayıt (Windows)
 
@@ -99,6 +109,23 @@ kayıtlarını da kapsar.
 Önceki kayıt hâlâ yazıya dökülürken ya da özetlenirken yeni kayıt başlatılabilir.
 Kayıtlar bitiş sırasıyla ve teker teker işlenir; GPU'da aynı anda tek Whisper
 modeli durur.
+
+## Test ve Geliştirme
+
+Zabıt, ses kaydı/kurtarma, offline gizlilik sınırları, ayrı süreçte Whisper işçisi, çoklu LLM fallback, kasa yazımı, takvim izleme ve hem Gece Paneli hem Klasik Paneli kapsayan 230+ birim testiyle gelir. GitHub Actions CI her PR ve push'ta **Ubuntu ve Windows** üzerinde **Python 3.11 ve 3.12** ile otomatik çalışır.
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+```
+
+- Platforma veya isteğe bağlı pakete özgü testler (ör. yalnızca Windows'a özel kontroller veya `numpy` gerektiren işçi testleri) ilgili ortamda değilse otomatik atlanır.
+- Gece Paneli arayüzü (`src/zabit/night/*.js`) derleme adımı gerektirmeyen düz tarayıcı JavaScript'idir; sözdizimi doğrulaması için:
+  ```bash
+  node --check src/zabit/night/*.js
+  ```
+
+Katkı kuralları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakabilirsin.
 
 ## Gizlilik Sınırı, Tamamen Offline Mod ve Katılımcı Rızası
 
