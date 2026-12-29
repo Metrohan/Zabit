@@ -465,6 +465,7 @@ class PipelineController:
                     audio_path = rec.stop()
                 finally:
                     self._recorder_released.set()
+                    self._log_gaps(rec)
                 with self._lock:
                     job.audio_path = audio_path
                 levels = describe_channel_levels(rec)
@@ -588,6 +589,12 @@ class PipelineController:
             self._reminded_minutes = minute
             return True
 
+    def _log_gaps(self, rec: Recorder) -> None:
+        """Move what the recorder noticed about missing sound into the day's log."""
+        gaps = getattr(rec, "gaps", None)
+        for line in gaps.take() if gaps is not None else ():
+            self._log(line)
+
     def check_recording_health(self) -> str | None:
         """Warn once if the running recording has stopped reaching the file.
 
@@ -598,9 +605,11 @@ class PipelineController:
         with self._lock:
             if self._state != PipelineState.RECORDING or self._recorder is None:
                 return None
-            if self._health_warned:
-                return None
             rec = self._recorder
+            warned = self._health_warned
+        self._log_gaps(rec)
+        if warned:
+            return None
         problem = getattr(rec, "health_problem", None)
         if not problem:
             return None

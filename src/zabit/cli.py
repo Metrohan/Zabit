@@ -276,6 +276,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
     levels = describe_channel_levels(recorder)
     if levels:
         print(levels)
+    gaps = getattr(recorder, "gaps", None)
+    for line in gaps.take() if gaps is not None else ():
+        print(f"      {line}")
+        datastore.append_log(cfg.resolve_data_dir(), line)
 
     if args.process:
         args.audio = str(final_path)

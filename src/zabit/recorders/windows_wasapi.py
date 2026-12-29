@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from zabit.recorders.base import RecordingSession, default_recording_path
+from zabit.recorders.gaps import GapLog
 
 
 def downmix_to_mono_int16(raw_pcm: bytes, channels: int) -> array.array:
@@ -257,12 +258,17 @@ class WindowsWASAPIRecorder:
         self._pa_lock = threading.Lock()
         self.frames_written = 0
         self._last_write = 0.0
+        self.gaps = GapLog()
+        self._last_poll: dict[str, float] = {}
 
     @property
     def is_recording(self) -> bool:
         return self._writer_thread is not None and self._writer_thread.is_alive()
 
-    def _read_chunk(self, stream: Any, frames: int) -> bytes | None:
+    READER_LATE_SECONDS = 0.25
+    """A reader polls every 10 ms; this long between two polls means it was not run."""
+
+    def _read_chunk(self, stream: Any, frames: int, label: str = "") -> bytes | None:
         """One full chunk from the stream, or None once stopping has begun.
 
         A loopback device delivers nothing while nothing plays, and a blocking
@@ -278,6 +284,11 @@ class WindowsWASAPIRecorder:
         parts: list[bytes] = []
         missing = frames
         while missing > 0:
+            now = time.monotonic()
+            idle = now - self._last_poll.get(label, now)
+            self._last_poll[label] = now
+            if idle >= self.READER_LATE_SECONDS:
+                self.gaps.late(label, idle)
             ready = min(missing, available())
             if ready > 0:
                 parts.append(stream.read(ready, exception_on_overflow=False))
@@ -314,7 +325,7 @@ class WindowsWASAPIRecorder:
             while not self._stop_event.is_set():
                 try:
                     while not self._stop_event.is_set():
-                        raw = self._read_chunk(stream, frames)
+                        raw = self._read_chunk(stream, frames, label)
                         if raw is None:
                             return
                         mono = (
@@ -334,7 +345,7 @@ class WindowsWASAPIRecorder:
                         try:
                             out_q.put_nowait(resampled)
                         except queue.Full:
-                            pass
+                            self.gaps.dropped(label, len(resampled) / self.sample_rate)
                     return
                 except Exception as exc:  # pragma: no cover - hardware error path
                     # Not `_error`: that fails the whole recording in stop(),
@@ -374,6 +385,8 @@ class WindowsWASAPIRecorder:
                         return
                     stream = taze
                     self.recovered_readers[label] = denemeler
+                    # The time it was down is reported as a lost arm already.
+                    self._last_poll.pop(label, None)
                     self.dead_readers.pop(label, None)
         finally:
             try:
@@ -453,6 +466,8 @@ class WindowsWASAPIRecorder:
         self._lost_readers = set()
         self.frames_written = 0
         self._last_write = time.monotonic()
+        self.gaps = GapLog()
+        self._last_poll = {}
 
         mic_stream = pa.open(
             format=pyaudio.paInt16,
@@ -527,6 +542,10 @@ class WindowsWASAPIRecorder:
         def _writer() -> None:
             empty = array.array("h", [0] * int(self.sample_rate * self.chunk_ms / 1000))
             main_q = sys_queues[0]
+            main_name = self._sys_names[0]
+            began: float | None = None
+            stopped: float | None = None
+            idle_since: float | None = None
             try:
                 with wave.open(str(target), "wb") as wf:
                     wf.setnchannels(2)
@@ -534,6 +553,8 @@ class WindowsWASAPIRecorder:
                     wf.setframerate(self.sample_rate)
                     while True:
                         draining = self._stop_event.is_set()
+                        if draining and stopped is None:
+                            stopped = time.monotonic()
                         try:
                             left = mic_q.get(timeout=0.15)
                         except queue.Empty:
@@ -551,7 +572,25 @@ class WindowsWASAPIRecorder:
                                 # the meeting lasts. Leave; stop() keeps what was
                                 # recorded and raises only if that is nothing.
                                 break
+                            if idle_since is None:
+                                idle_since = time.monotonic() - 0.15  # the wait above
                             continue
+                        now = time.monotonic()
+                        at = wf.tell() / self.sample_rate
+                        if began is None:
+                            began = now
+                        elif idle_since is not None:
+                            self.gaps.halted(at, now - idle_since)
+                        idle_since = None
+                        length = len(left if left is not None else right) / self.sample_rate
+                        self.gaps.chunk("mic", at, length, missing=left is None)
+                        self.gaps.chunk(
+                            main_name,
+                            at,
+                            length,
+                            missing=right is None,
+                            zeros=right is not None and not any(right),
+                        )
                         wf.writeframes(
                             interleave_stereo_pcm(
                                 left if left is not None else empty,
@@ -560,6 +599,10 @@ class WindowsWASAPIRecorder:
                         )
                         self.frames_written += 1
                         self._last_write = time.monotonic()
+                    if began is not None:
+                        self.gaps.finish(
+                            wf.tell() / self.sample_rate, (stopped or time.monotonic()) - began
+                        )
             except Exception as exc:  # pragma: no cover
                 self._error = exc
 
