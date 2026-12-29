@@ -31,6 +31,7 @@ from zabit import datastore
 from zabit.retention import cleanup_old_recordings, discard_empty_side_files
 from zabit.summarizer import summarize_with_fallback
 from zabit.transcribers import create_transcriber, format_transcript, transcribe_audio
+from zabit.transcribers.worker import transcribe_in_worker
 from zabit.vault_writer import WriteReport, list_vault_projects, write_to_vault
 
 
@@ -321,9 +322,10 @@ class PipelineController:
         language: str,
         self_name: str,
     ) -> list[Segment]:
-        transcriber = create_transcriber(resolved)
+        if resolved.backend == "local":
+            return transcribe_in_worker(resolved, audio_path, language, self_name)
         return transcribe_audio(
-            transcriber,
+            create_transcriber(resolved),
             audio_path,
             language=language,
             dual_channel=resolved.dual_channel,
