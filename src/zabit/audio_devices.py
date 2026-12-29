@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import array
+import math
 import platform
 import re
 import shutil
@@ -106,9 +108,12 @@ def list_audio_devices() -> dict[str, list[dict[str, object]]]:
                 if dev.get("hostApi") != wasapi["index"]:
                     continue
                 if dev.get("isLoopbackDevice"):
-                    mons_out.append({"id": str(idx), "label": str(dev["name"]), "is_default": False})
+                    mons_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": False})
                 elif int(dev.get("maxInputChannels", 0)) > 0:
-                    mics_out.append({"id": str(idx), "label": str(dev["name"]), "is_default": idx == def_in})
+                    # The name and not the index: the recorder looks a device up
+                    # by name, so an index saved here never matched anything and
+                    # the recording fell back to the default microphone.
+                    mics_out.append({"id": str(dev["name"]), "label": str(dev["name"]), "is_default": idx == def_in})
             if mons_out and def_out >= 0:
                 def_out_name = str(pa.get_device_info_by_index(def_out)["name"])
                 for m in mons_out:
@@ -138,9 +143,72 @@ def parse_volumedetect_output(stderr_text: str) -> dict[str, float | int]:
     }
 
 
+def levels_from_pcm16(samples: array.array) -> dict[str, float | int | bool]:
+    """Peak and mean of 16-bit samples, in the same shape volumedetect gives."""
+    peak = max((abs(s) for s in samples), default=0)
+    mean = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
+    max_db, mean_db = (20 * math.log10(v / 32768) if v > 0 else -91.0 for v in (peak, mean))
+    return {
+        "max_db": round(max_db, 1),
+        "mean_db": round(mean_db, 1),
+        "level_pct": int(max(0.0, min(100.0, (max_db + 60.0) / 60.0 * 100.0))),
+        "has_signal": max_db > -55.0,
+    }
+
+
+def _measure_windows(source_id: str | None, duration: float) -> dict[str, float | int | str]:
+    """Listen to a microphone through WASAPI for a moment."""
+    try:
+        import pyaudiowpatch as pyaudio
+    except ImportError as exc:
+        raise RuntimeError('pyaudiowpatch kurulu değil: pip install -e ".[windows]"') from exc
+
+    pa = pyaudio.PyAudio()
+    try:
+        wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+        dev = pa.get_device_info_by_index(int(wasapi["defaultInputDevice"]))
+        wanted = (source_id or "").strip().casefold()
+        if wanted:
+            for idx in range(pa.get_device_count()):
+                aday = pa.get_device_info_by_index(idx)
+                if (
+                    aday.get("hostApi") == wasapi["index"]
+                    and int(aday.get("maxInputChannels", 0)) > 0
+                    and wanted in str(aday["name"]).casefold()
+                ):
+                    dev = aday
+                    break
+            else:
+                raise RuntimeError(f"Mikrofon bulunamadı: {source_id}")
+        rate = int(dev["defaultSampleRate"])
+        frames = max(1, rate // 10)
+        samples = array.array("h")
+        stream = pa.open(
+            format=pyaudio.paInt16,
+            channels=int(dev["maxInputChannels"]),
+            rate=rate,
+            input=True,
+            input_device_index=int(dev["index"]),
+            frames_per_buffer=frames,
+        )
+        try:
+            for _ in range(int(max(0.5, min(5.0, duration)) * 10)):
+                samples.frombytes(stream.read(frames, exception_on_overflow=False))
+        finally:
+            stream.stop_stream()
+            stream.close()
+    finally:
+        pa.terminate()
+    result: dict[str, float | int | str] = dict(levels_from_pcm16(samples))
+    result["source"] = str(dev["name"])
+    return result
+
+
 def measure_audio_level(source_id: str | None = None, *, duration: float = 2.0) -> dict[str, float | int | str]:
     """Sample audio for `duration` seconds and return signal level metrics."""
     system = platform.system().lower()
+    if system == "windows":
+        return _measure_windows(source_id, duration)
     if system != "linux":
         return {"max_db": -91.0, "mean_db": -91.0, "level_pct": 0, "has_signal": False, "note": "Linux PulseAudio/PipeWire test"}
 
