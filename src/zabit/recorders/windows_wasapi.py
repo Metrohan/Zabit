@@ -14,6 +14,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
+from zabit._portaudio import portaudio
 from zabit.recorders.base import RecordingSession, default_recording_path
 from zabit.recorders.gaps import GapLog
 
@@ -97,13 +98,28 @@ def interleave_stereo_pcm(left: array.array, right: array.array) -> bytes:
     return stereo.tobytes()
 
 
-def _pick_device(pa: Any, hint: str, *, inputs_only: bool = False, loopback_only: bool = False) -> Any:
-    """Return the first WASAPI device whose name contains `hint`, else None."""
+def _pick_device(
+    pa: Any,
+    hint: str,
+    *,
+    inputs_only: bool = False,
+    loopback_only: bool = False,
+    host_api: int | None = None,
+) -> Any:
+    """Return the first device whose name contains `hint`, else None.
+
+    Windows lists every microphone once per sound API under the same name, and
+    the WASAPI one comes last. Measured on 29 Dec: a microphone picked by name
+    opened as its DirectSound twin, which delivered six seconds of pure zeros
+    while the WASAPI one heard the room. `host_api` puts that API first.
+    """
     needle = hint.casefold()
     if loopback_only:
         candidates = list(pa.get_loopback_device_info_generator())
     else:
         candidates = [pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]
+        if host_api is not None:
+            candidates.sort(key=lambda d: d.get("hostApi") != host_api)
     for dev in candidates:
         if inputs_only and int(dev.get("maxInputChannels", 0)) < 1:
             continue
@@ -255,7 +271,6 @@ class WindowsWASAPIRecorder:
         # the rest of the meeting.
         self.reader_retry_limit = 5
         self.reader_retry_delay = 1.0
-        self._pa_lock = threading.Lock()
         self.frames_written = 0
         self._last_write = 0.0
         self.gaps = GapLog()
@@ -353,7 +368,8 @@ class WindowsWASAPIRecorder:
                     self.dead_readers[label] = str(exc)
                     try:
                         stream.stop_stream()
-                        stream.close()
+                        with portaudio():
+                            stream.close()
                     except Exception:
                         pass
                     if reopen is None or self._stop_event.is_set():
@@ -391,11 +407,16 @@ class WindowsWASAPIRecorder:
         finally:
             try:
                 stream.stop_stream()
-                stream.close()
+                with portaudio():
+                    stream.close()
             except Exception:
                 pass
 
     def start(self, output_path: Path | None = None) -> RecordingSession:
+        with portaudio():
+            return self._start(output_path)
+
+    def _start(self, output_path: Path | None) -> RecordingSession:
         if self.is_recording:
             raise RuntimeError("Kayit zaten devam ediyor.")
 
@@ -417,7 +438,9 @@ class WindowsWASAPIRecorder:
 
         self.mic_fallback = None
         if self.mic_hint:
-            picked = _pick_device(pa, self.mic_hint, inputs_only=True)
+            picked = _pick_device(
+                pa, self.mic_hint, inputs_only=True, host_api=wasapi_info.get("index")
+            )
             if picked is None:
                 # Falling back is the right call: a pinned mic that disappeared
                 # (unplugged dock, renamed endpoint, a headset that took the
@@ -634,13 +657,13 @@ class WindowsWASAPIRecorder:
         def _make_reopen(dev_index: int, fmt: int, channels: int, rate_hz: int, frames_n: int):
             """Reopen one capture arm with the parameters it was opened with.
 
-            Serialised on `_pa_lock` and refused once stopping has begun: the
+            Serialised with every other PortAudio call and refused once stopping has begun: the
             terminate race that corrupted the heap on 10 Dec was exactly a
             PortAudio call made while another thread was tearing the engine down.
             """
 
             def _reopen() -> Any:
-                with self._pa_lock:
+                with portaudio():
                     if self._stop_event.is_set() or self._pa is None:
                         return None
                     return self._pa.open(
@@ -911,7 +934,8 @@ class WindowsWASAPIRecorder:
         # corrupted heap, and the process is about to exit anyway.
         if self._pa is not None and not stuck:
             try:
-                self._pa.terminate()
+                with portaudio():
+                    self._pa.terminate()
             except Exception:
                 pass
             self._pa = None
