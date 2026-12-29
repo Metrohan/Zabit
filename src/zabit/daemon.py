@@ -29,7 +29,7 @@ class MeetingDaemon:
     ) -> None:
         self.cfg = cfg
         self.controller = controller or PipelineController(cfg)
-        self.watcher = watcher or GoogleCalendarWatcher(cfg.calendar)
+        self.watcher = watcher or GoogleCalendarWatcher(cfg.calendar, interactive=False)
         self.config_path = config_path
         self._stop_event = threading.Event()
         self._notified_ids: set[str] = set()
@@ -88,10 +88,13 @@ class MeetingDaemon:
         return prompted
 
     def _poll_loop(self) -> None:
-        interval = max(15, int(self.cfg.calendar.poll_interval_seconds))
         while not self._stop_event.is_set():
+            # Read every round, so a change made in the panel applies at once.
+            interval = max(15, int(self.cfg.calendar.poll_interval_seconds))
             try:
-                self.poll_once()
+                # Without a sign-in (or while disabled in the panel) do not poll.
+                if self.cfg.calendar.enabled and self.watcher.signed_in:
+                    self.poll_once()
             except Exception as exc:
                 self._say(f"Takvim kontrol hatası: {exc}")
             self._stop_event.wait(interval)
@@ -282,11 +285,17 @@ class MeetingDaemon:
                 self._say(f"Çağrı algılama hatası: {exc}")
             self._stop_event.wait(3.0)
 
-    def start_background_poller(self) -> None:
-        self._stop_event.clear()
-        if self.cfg.calendar.enabled:
+    def ensure_calendar_poller(self) -> None:
+        """Start watching the calendar if it is on and nobody watches it yet."""
+        if not self.cfg.calendar.enabled or self._stop_event.is_set():
+            return
+        if self._poll_thread is None or not self._poll_thread.is_alive():
             self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
             self._poll_thread.start()
+
+    def start_background_poller(self) -> None:
+        self._stop_event.clear()
+        self.ensure_calendar_poller()
         # The watch thread is also what applies the recording limit and the
         # reminder, so it has to run even when call detection is off.
         if (

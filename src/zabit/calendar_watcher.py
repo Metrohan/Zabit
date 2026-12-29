@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -129,6 +130,35 @@ def find_due_events(
     return due
 
 
+# Someone who closes the Google window must get the sign-in button back.
+SIGN_IN_TIMEOUT_SECONDS = 300
+
+
+def google_client_problem(client: Any) -> str | None:
+    """Why this credentials.json content cannot sign anyone in, or None.
+
+    A file that merely exists proved nothing: a placeholder with one-letter
+    values passed as "ready" and the sign-in then failed without a word.
+    """
+    if not isinstance(client, dict) or not isinstance(client.get("installed"), dict):
+        if isinstance(client, dict) and "web" in client:
+            return "Bu bir web uygulaması kimliği. Google Cloud'da türü 'Masaüstü uygulaması' olan bir kimlik oluştur."
+        return "Google OAuth Desktop credentials.json biçimi geçersiz ('installed' anahtarı yok)."
+    values = client["installed"]
+    if not str(values.get("client_id", "")).endswith(".apps.googleusercontent.com") or not all(
+        values.get(key) for key in ("client_secret", "auth_uri", "token_uri")
+    ):
+        return "Bu dosya gerçek bir Google kimliği değil. Google Cloud'dan indirdiğin JSON dosyasını değiştirmeden yükle."
+    return None
+
+
+def has_google_client(credentials_path: Path) -> bool:
+    try:
+        return google_client_problem(json.loads(credentials_path.read_text(encoding="utf-8"))) is None
+    except (OSError, ValueError):
+        return False
+
+
 def authenticate_google_calendar(credentials_path: Path, token_path: Path) -> Any:
     """Run or refresh Desktop OAuth2 read-only credentials for Google Calendar."""
     try:
@@ -154,7 +184,10 @@ def authenticate_google_calendar(credentials_path: Path, token_path: Path) -> An
                     "Google Cloud Console -> Desktop App OAuth client indirip bu yola koy."
                 )
             flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), CALENDAR_SCOPES)
-            creds = flow.run_local_server(port=0)
+            try:
+                creds = flow.run_local_server(port=0, timeout_seconds=SIGN_IN_TIMEOUT_SECONDS)
+            except AttributeError as exc:  # what the library raises when nobody answers
+                raise RuntimeError("Beş dakika içinde Google onayı gelmedi. Yeniden dene.") from exc
 
         token_path.parent.mkdir(parents=True, exist_ok=True)
         token_path.write_text(creds.to_json(), encoding="utf-8")
@@ -166,15 +199,58 @@ def authenticate_google_calendar(credentials_path: Path, token_path: Path) -> An
     return creds
 
 
+class CalendarSignInNeeded(RuntimeError):
+    """The saved sign-in no longer works; only the user can renew it."""
+
+
+def saved_calendar_service(token_path: Path) -> Any:
+    """Calendar service from the saved sign-in, never opening a browser.
+
+    A panel that is merely open must not put a Google window on the screen,
+    which is what authenticate_google_calendar does when the token is dead.
+    """
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    try:
+        creds = Credentials.from_authorized_user_file(str(token_path), CALENDAR_SCOPES)
+        if not creds.valid:
+            creds.refresh(Request())
+    except (RefreshError, ValueError) as exc:
+        raise CalendarSignInNeeded(str(exc)) from exc
+    return build("calendar", "v3", credentials=creds, cache_discovery=False)
+
+
 class GoogleCalendarWatcher:
     """Polls Google Calendar for upcoming meetings (read-only)."""
 
-    def __init__(self, cfg: CalendarConfig, *, service: Any | None = None) -> None:
+    def __init__(
+        self,
+        cfg: CalendarConfig,
+        *,
+        service: Any | None = None,
+        interactive: bool = True,
+    ) -> None:
         self.cfg = cfg
         self._service = service
+        self._interactive = interactive
+
+    @property
+    def signed_in(self) -> bool:
+        """False when asking Google would mean opening a sign-in page."""
+        return self._service is not None or self.cfg.token_file.exists()
+
+    def forget_service(self) -> None:
+        """Drop the connection, so the next request uses the current sign-in."""
+        self._service = None
 
     def _get_service(self) -> Any:
         if self._service is not None:
+            return self._service
+        if not self._interactive:
+            self._service = saved_calendar_service(self.cfg.token_file)
             return self._service
         try:
             from googleapiclient.discovery import build

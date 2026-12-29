@@ -9,8 +9,28 @@ The four causes look the same in the file, so they are told apart while they hap
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import deque
+
+
+_GAP_LINE = re.compile(r"^ses boslugu: (.+), kayitta (\d+):(\d+):(\d+), ([\d.]+) sn")
+_HALT_LINE = re.compile(r"^dosya ilerlemedi: kayitta (\d+):(\d+):(\d+), ([\d.]+) sn")
+
+
+def parse_gap(line: str) -> dict | None:
+    """Where in the file sound is missing, read back from a line of this log.
+
+    None for lines that name no place: a late reader is a cause and not a loss.
+    """
+    found = _GAP_LINE.match(line)
+    arm = found.group(1) if found else ""
+    found = found or _HALT_LINE.match(line)
+    if not found:
+        return None
+    h, m, s, length = found.groups()[-4:]
+    side = "mic" if arm == "mic" else "system" if arm else "both"
+    return {"side": side, "at": int(h) * 3600 + int(m) * 60 + int(s), "seconds": float(length)}
 
 
 def _clock(seconds: float) -> str:

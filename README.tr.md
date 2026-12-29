@@ -25,6 +25,8 @@
 - **Yerel Web Kontrol Paneli (`127.0.0.1:8765`) + Sistem Tepsisi:**
   - Google Calendar (`calendar.readonly`) OAuth girişi, Whisper profil kartları, Native/OBS seçimi ve canlı kayıt kontrolü.
 
+Panel piksel çizim bir oda: odanın ışığı Zabıt'ın ne yaptığını gösterir, eşyalar ayarları açar. Klasik panel aynı adreste `/classic` yolunda durur.
+
 ## Hızlı Kurulum
 
 ### Linux (CPU)

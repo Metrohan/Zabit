@@ -15,6 +15,16 @@ from zabit.recorders.base import RecordingSession
 from zabit.web_ui import WebUIServer
 
 
+GOOGLE_CLIENT = {
+    "installed": {
+        "client_id": "1-a.apps.googleusercontent.com",
+        "client_secret": "s",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+}
+
+
 class _QuietNotifier:
     def info(self, title: str, body: str) -> None:
         return
@@ -124,10 +134,21 @@ def test_web_ui_status_csrf_config_and_google_flow(tmp_path: Path):
             )
             assert r_bad_cred.status_code == 400
 
+            # A placeholder is not "ready": neither uploaded nor already on disk.
+            placeholder = json.dumps({"installed": {"client_id": "x", "client_secret": "x"}})
+            r_fake = client.post("/api/google/credentials", headers=headers, json={"content": placeholder})
+            assert r_fake.status_code == 400 and not creds_path.exists()
+            creds_path.write_text(placeholder, encoding="utf-8")
+            google = client.get("/api/status").json()["google"]
+            assert (google["has_credentials"], google["credentials_unusable"]) == (False, True)
+            assert client.post("/api/google/login", headers=headers, json={}).status_code == 400
+            web = client.post("/api/google/credentials", headers=headers, json={"content": '{"web": {}}'})
+            assert web.status_code == 400 and "web" in web.json()["error"]
+
             r_good_cred = client.post(
                 "/api/google/credentials",
                 headers=headers,
-                json={"content": json.dumps({"installed": {"client_id": "abc"}})},
+                json={"content": json.dumps(GOOGLE_CLIENT)},
             )
             assert r_good_cred.status_code == 200
             assert creds_path.exists()
