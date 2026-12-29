@@ -39,6 +39,9 @@ ASSETS = {
     "english.js": "text/javascript; charset=utf-8",
     "panel.js": "text/javascript; charset=utf-8",
     "room.png": "image/png",
+    # Served from here so the page needs no internet; licences sit beside them.
+    "jersey20.ttf": "font/ttf",
+    "schibsted-grotesk.ttf": "font/ttf",
 }
 
 
