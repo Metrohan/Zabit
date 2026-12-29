@@ -60,6 +60,8 @@ Follow [the Linux CPU demo](docs/demo/README.md) to turn [example audio](docs/de
   - Auto-matches meetings to existing project folders under `Projects/` (or falls back to `Inbox/`).
   - Appends only *your* action items to a `Pending-Tasks.md` approval queue in clean Markdown checkbox format.
 
+The panel has a second look: open `/night` on the same address for the night panel, a pixel-art room where the light shows what Zabit is doing and the objects open the settings. The classic panel stays at `/`.
+
 ## Architecture
 
 ```text

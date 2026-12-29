@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zabıt</title>
+<style>
+body{margin:0;background:#11112a;color-scheme:dark}
+a{color:#9be4ff}a:hover{color:#fff}
+button,input,select,textarea{font:inherit;color:#ebeaff;border-radius:0}
+button{cursor:pointer;min-height:44px;padding:0 16px;background:#2a2a57;border:0;box-shadow:inset 0 -4px 0 #1d1d42;font-weight:500}
+button:hover{background:#36366c}
+button:active{box-shadow:inset 0 4px 0 #1d1d42}
+input,select,textarea{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;background:#0d0d22;border:2px solid #3a3a70}
+input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;accent-color:#7fdcff;flex:none}
+:focus-visible{outline:3px solid #9be4ff;outline-offset:2px}
+::placeholder{color:#a3a4d4;opacity:1}
+canvas{display:block;width:100%;image-rendering:pixelated}
+label{display:flex;flex-direction:column;gap:6px;color:#bdbde6;font-size:14px}
+.hs{position:absolute;min-height:0;padding:0}
+.hs,.hs:hover,.hs:active{background:transparent;box-shadow:none}
+.hs:focus-visible{outline:none}
+.et{position:absolute;transform:translate(-50%,-50%);padding:4px 10px;background:#0d0d22;color:#ffe27a;font-size:14px;font-weight:700;white-space:nowrap;opacity:0;pointer-events:none}
+.hs:hover + .et,.hs:focus-visible + .et{opacity:1}
+.gel>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;font-weight:700}
+.gel>summary::before{content:"+";width:14px;color:#7fdcff}
+.gel[open]>summary::before{content:"-"}
+.gel>div{display:flex;flex-direction:column;gap:16px;padding:8px 0 4px}
+button:disabled{opacity:.6;cursor:default}
+</style>
+</head>
+<body>
+<template id="panel">
+<div style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 16px; line-height: 1.5; color: #ebeaff; background: #11112a; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: stretch">
+<main style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column">
+<div style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #14143a; overflow: hidden">
+<img src="/night/room.png" alt="" ref="{{ oda }}" onLoad="{{ hazir }}" style="display: none">
+<canvas width="1536" height="864" ref="{{ sahne }}" role="img" aria-label="Gece, açık penceresinden yıldızlar ve şehir ışıkları görünen bir oda. Siyah kapüşonlu, kulaklıklı biri arkası dönük, iki ekranın karşısında klavye başında oturuyor. Ekranların rengi kaydın durumunu gösteriyor." style="height: 100%; image-rendering: auto"></canvas>
+<sc-for list="{{ esyalar }}" as="e">
+<button type="button" class="hs" onClick="{{ e.ac }}" onMouseEnter="{{ e.gir }}" onMouseLeave="{{ e.cik }}" onFocus="{{ e.gir }}" onBlur="{{ e.cik }}" aria-label="{{ e.ad }}" style="{{ e.yer }}"></button><span class="et" aria-hidden="true" style="{{ e.et }}">{{ e.ad }}</span>
+</sc-for>
+<div role="status" style="{{ bildirimStil }}">{{ bildirim }}</div>
+</div>
+<sc-for list="{{ uyarilar }}" as="u">
+<div role="alert" style="{{ u.stil }}">
+<strong style="flex: 1 1 280px">{{ u.ad }}</strong>
+<sc-for list="{{ u.dugmeler }}" as="d"><button type="button" onClick="{{ d.ac }}" style="background: #22060c; color: #ffffff; box-shadow: none">{{ d.ad }}</button></sc-for>
+</div>
+</sc-for>
+<section aria-label="Kayıt" style="flex: 1; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; background: #1a1a3c">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px">
+<div style="flex: 1 1 260px; min-width: 0">
+<h1 style="margin: 0; font-family: 'Jersey 20', Consolas, monospace; font-weight: 400; font-size: 42px; line-height: 1; color: {{renk}}">{{ durumAd }}</h1>
+<p style="margin: 4px 0 0; color: #bdbde6">{{ durumAlt }}</p>
+</div>
+<sc-if value="{{ kayitta }}">
+<div style="font-family: 'Jersey 20', Consolas, monospace; font-size: 58px; line-height: .9; font-variant-numeric: tabular-nums">{{ sure }}</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<button type="button" onClick="{{ isaretle }}">Anı işaretle</button>
+<button type="button" onClick="{{ bitir }}" style="background: #ff6b6b; color: #22060c; font-weight: 700; box-shadow: inset 0 -4px 0 #c94453">Bitir ve özetle</button>
+</div>
+</sc-if>
+<sc-if value="{{ bosta }}">
+<div style="flex: 1 1 340px; display: flex; flex-wrap: wrap; gap: 12px">
+<input id="baslik" aria-label="Toplantı başlığı" placeholder="Toplantı başlığı (isteğe bağlı)" value="{{ baslik }}" onChange="{{ baslikYaz }}" style="flex: 1 1 200px; width: auto">
+<button type="button" onClick="{{ basla }}" style="background: #7fdcff; color: #08202c; font-weight: 700; box-shadow: inset 0 -4px 0 #4aa5c8">Kaydı başlat</button>
+</div>
+</sc-if>
+</div>
+<div>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; margin-bottom: 8px; font-size: 14px; color: #bdbde6"><span><b style="color: #7fdcff">Üstte sen</b>, <b style="color: #ffb3d1">altta karşı taraf</b></span><span>{{ izAlt }}</span></div>
+<canvas width="360" height="44" ref="{{ iz }}" role="img" aria-label="Kaydın baştan sona ses izi" style="height: 88px; background: #0d0d22"></canvas>
+</div>
+<sc-if value="{{ isleniyor }}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 14px; color: #bdbde6">{{ isAd }}</div>
+<ol style="list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 14px">
+<sc-for list="{{ adimlar }}" as="a"><li style="{{ a.stil }}">{{ a.ad }}</li></sc-for>
+</ol>
+</div>
+</sc-if>
+</section>
+</main>
+<aside style="flex: 1 1 360px; min-width: 0; background: #222250; display: flex; flex-direction: column">
+<div style="padding: 20px 24px 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+<strong style="font-family: 'Jersey 20', Consolas, monospace; font-weight: 400; font-size: 36px; line-height: 1">Zabıt</strong>
+<div role="group" aria-label="Arayüz dili" style="display: flex; gap: 4px"><sc-for list="{{ diller }}" as="d"><button type="button" onClick="{{ d.sec }}" aria-pressed="{{ d.acik }}" aria-label="{{ d.uzun }}" style="{{ d.stil }}">{{ d.ad }}</button></sc-for></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px">
+<button type="button" onClick="{{ gizliAc }}" style="{{ gizliStil }}">{{ gizliAd }}</button>
+<label style="flex-direction: row; align-items: center; gap: 10px; min-height: 44px"><input id="cevrimdisi" type="checkbox" checked="{{ f.cevrimdisi }}" onChange="{{ y.cevrimdisi }}">Çevrimdışı çalış</label>
+</div>
+</div>
+<nav aria-label="Bölümler" style="padding: 0 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ sekmeler }}" as="s"><button type="button" onClick="{{ s.ac }}" aria-pressed="{{ s.acik }}" style="{{ s.stil }}">{{ s.ad }}</button></sc-for>
+</nav>
+<div style="padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 16px; flex: 1">
+
+<sc-if value="{{ t.not }}">
+<sc-if value="{{ ozetVar }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Özet hazır</h2>
+<sc-for list="{{ ozet }}" as="o"><p style="{{ o.stil }}">{{ o.ad }}</p></sc-for>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Notun yeri: {{ notYolu }}</p>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">{{ gorevAd }}</p>
+<button type="button" onClick="{{ kopyala }}">{{ kopyaAd }}</button>
+</sc-if>
+<label for="notlar" style="font-size: 16px; color: #ebeaff; font-weight: 700">Toplantı notların</label>
+<textarea id="notlar" value="{{ notlar }}" onChange="{{ notYaz }}" placeholder="Aklında kalsın istediğini yaz" style="min-height: 168px; resize: vertical; line-height: 1.55"></textarea>
+<p style="margin: -8px 0 0; font-size: 14px; color: #bdbde6">Yazdıkların özette öne çıkar. <span role="status">{{ notDurum }}</span></p>
+<h2 style="margin: 0; font-size: 16px">İşaretlediğin anlar</h2>
+<sc-for list="{{ isaretler }}" as="i">
+<div style="display: flex; align-items: center; gap: 12px"><span style="font-family: 'Jersey 20', Consolas, monospace; font-size: 24px; color: #ffe27a; min-width: 56px">{{ i.sure }}</span><input aria-label="İşaretin adı" value="{{ i.ad }}" onChange="{{ i.yaz }}" style="flex: 1 1 0; width: 0; min-width: 0"><button type="button" onClick="{{ i.sil }}" aria-label="İşareti sil" style="padding: 0 14px">Sil</button></div>
+</sc-for>
+<sc-if value="{{ isaretYok }}"><p style="margin: 0; color: #bdbde6">Henüz yok. Kayıt sürerken “Anı işaretle”ye bas, pencereden bir yıldız kayar.</p></sc-if>
+</sc-if>
+
+<sc-if value="{{ t.kayit }}">
+<label for="ara">Kayıtlarda ara<input id="ara" type="search" value="{{ ara }}" onChange="{{ araYaz }}" placeholder="Başlık ya da gün"></label>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 12px"><span style="font-size: 14px; color: #bdbde6">{{ kayitSayi }}</span><button type="button" onClick="{{ yenile }}">Listeyi yenile</button></div>
+<sc-for list="{{ kayitlar }}" as="k">
+<div style="padding-bottom: 16px; border-bottom: 2px solid #34346a; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center"><div style="flex: 1 1 180px; min-width: 0"><b>{{ k.ad }}</b><div style="font-size: 14px; color: #bdbde6">{{ k.gun }}, {{ k.sure }}, {{ k.boyut }}</div><div style="font-size: 14px; color: #bdbde6">{{ k.metin }}</div><div style="font-size: 14px; color: {{ k.renk }}">{{ k.ses }}</div></div><button type="button" onClick="{{ k.ozetle }}">{{ k.dugme }}</button></div>
+</sc-for>
+<sc-if value="{{ kayitYok }}"><p style="margin: 0; color: #bdbde6">Bu aramaya uyan kayıt yok.</p></sc-if>
+</sc-if>
+
+<sc-if value="{{ t.takvim }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Google Takvim</h2>
+<div style="padding: 14px 16px; background: #1a1a3c; display: flex; flex-direction: column; gap: 12px">
+<b style="color: {{ g.renk }}">{{ g.ad }}</b>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">{{ g.ipucu }}</p>
+<input type="file" accept="application/json,.json" aria-label="Kimlik dosyası yükle" ref="{{ dosyaRef }}" onChange="{{ dosyaSec }}" style="display: none">
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ g.dugmeler }}" as="d"><button type="button" onClick="{{ d.ac }}">{{ d.ad }}</button></sc-for></div>
+</div>
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Sıradaki toplantılar</h2>
+<sc-if value="{{ takvimBos }}"><p style="margin: 0; color: #bdbde6">{{ takvimBos }}</p></sc-if>
+<sc-for list="{{ toplantilar }}" as="o">
+<div style="display: flex; gap: 16px"><b style="font-family: 'Jersey 20', Consolas, monospace; font-size: 26px; line-height: 1; font-weight: 400; color: #7fdcff">{{ o.saat }}</b><span style="min-width: 0; overflow-wrap: anywhere">{{ o.ad }}<br><span style="font-size: 14px; color: #bdbde6">{{ o.alt }}</span></span></div>
+</sc-for>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="izle" type="checkbox" checked="{{ f.izle }}" onChange="{{ y.izle }}">Takvimi izle</label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="suz" type="checkbox" checked="{{ f.suz }}" onChange="{{ y.suz }}">Yalnız bağlantısı olan ya da en az iki kişilik toplantılar</label>
+<label for="once">Kaç dakika önce haber versin<input id="once" type="number" min="0" max="15" value="{{ f.once }}" onChange="{{ y.once }}"></label>
+<details class="gel"><summary>Gelişmiş</summary>
+<div>
+<label for="sik">Takvim kaç saniyede bir kontrol edilsin<input id="sik" type="number" min="15" value="{{ f.sik }}" onChange="{{ y.sik }}"></label>
+</div></details>
+</sc-if>
+
+<sc-if value="{{ t.ses }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Ses seviyeleri</h2>
+<sc-if value="{{ seviyeYok }}"><p style="margin: 0; color: #bdbde6">Kayıt başlayınca iki kanalın seviyesi burada görünür.</p></sc-if>
+<sc-for list="{{ seviyeler }}" as="k">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 12px"><b>{{ k.ad }}</b><b style="color: {{ k.renk }}">{{ k.hukum }}</b></div>
+<div aria-hidden="true" style="position: relative; height: 16px; background: #0d0d22"><div style="{{ k.dolu }}"></div><div style="{{ k.tepe }}"></div></div>
+<div style="font-size: 14px; color: #bdbde6; font-variant-numeric: tabular-nums">{{ k.sayi }}</div>
+</div>
+</sc-for>
+<label for="mik">Mikrofon<select id="mik" options="{{ mikler }}" value="{{ f.mik }}" onChange="{{ y.mik }}"></select></label>
+<label for="sis">Karşı tarafın sesi<select id="sis" options="{{ sisler }}" value="{{ f.sis }}" onChange="{{ y.sis }}"></select></label>
+<button type="button" onClick="{{ sesDene }}" disabled="{{ sesDeneKapali }}">{{ sesDeneAd }}</button>
+<label for="kaydedici">Kaydedici<select id="kaydedici" options="{{ kaydediciler }}" value="{{ f.kaydedici }}" onChange="{{ y.kaydedici }}"></select></label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="oto" type="checkbox" checked="{{ f.oto }}" onChange="{{ y.oto }}">Görüşme başlayınca kendiliğinden kaydet</label>
+<label for="sakla">Ses dosyası kaç gün saklansın (0: hep)<input id="sakla" type="number" min="0" value="{{ f.sakla }}" onChange="{{ y.sakla }}"></label>
+<details class="gel"><summary>Gelişmiş</summary>
+<div>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Kaydedici OBS Studio ise kullanılır.</p>
+<label for="obsAdres">OBS adresi<input id="obsAdres" value="{{ f.obsAdres }}" onChange="{{ y.obsAdres }}"></label>
+<label for="obsPort">OBS portu<input id="obsPort" type="number" min="1" max="65535" value="{{ f.obsPort }}" onChange="{{ y.obsPort }}"></label>
+<label for="obsParola">OBS parolası<input id="obsParola" type="password" autocomplete="new-password" placeholder="{{ obsIpucu }}" value="{{ f.obsParola }}" onChange="{{ y.obsParola }}"></label>
+</div></details>
+</sc-if>
+
+<sc-if value="{{ t.yazi }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Konuşma nerede yazıya dökülsün?</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px"><sc-for list="{{ yerler }}" as="p"><button type="button" onClick="{{ p.sec }}" aria-pressed="{{ p.acik }}" style="{{ p.stil }}">{{ p.ad }}</button></sc-for></div>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere"><b>Donanım:</b> {{ hw.ad }}<br><b>Önerilen:</b> {{ hw.oneri }}<br><b>Şu an kullanılan:</b> {{ hw.simdi }}</p>
+<label for="model">Model<select id="model" options="{{ modeller }}" value="{{ f.model }}" onChange="{{ y.model }}"></select></label>
+<label for="dil">Dil<select id="dil" options="{{ dilSecenek }}" value="{{ f.dil }}" onChange="{{ y.dil }}"></select></label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="sessiz" type="checkbox" checked="{{ f.sessiz }}" onChange="{{ y.sessiz }}">Sessizlikleri atla, uydurma metni önle</label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="ayir" type="checkbox" checked="{{ f.ayir }}" onChange="{{ y.ayir }}">Seni ve karşı tarafı ayır</label>
+<details class="gel"><summary>Gelişmiş</summary>
+<div>
+<label for="cihaz">İşi yapan donanım<select id="cihaz" options="{{ cihazlar }}" value="{{ f.cihaz }}" onChange="{{ y.cihaz }}"></select></label>
+<label for="hesap">Hesap hassasiyeti<select id="hesap" options="{{ hesaplar }}" value="{{ f.hesap }}" onChange="{{ y.hesap }}"></select></label>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Aşağıdakiler “API ile” seçiliyken kullanılır. Anahtarın kendisi buraya yazılmaz, onu tutan ortam değişkeninin adı yazılır.</p>
+<label for="apiAdres">API adresi<input id="apiAdres" type="url" value="{{ f.apiAdres }}" onChange="{{ y.apiAdres }}"></label>
+<label for="apiModel">API modeli<input id="apiModel" value="{{ f.apiModel }}" onChange="{{ y.apiModel }}"></label>
+<label for="apiAnahtar">Anahtarın ortam değişkeni<input id="apiAnahtar" value="{{ f.apiAnahtar }}" onChange="{{ y.apiAnahtar }}"></label>
+</div></details>
+</sc-if>
+
+<sc-if value="{{ t.kasa }}">
+<label for="kasa">Notların gideceği klasör<input id="kasa" value="{{ f.kasa }}" onChange="{{ y.kasa }}"></label>
+<label for="ad">Notlarda görünecek adın<input id="ad" value="{{ f.ad }}" onChange="{{ y.ad }}"></label>
+<label for="ozet">Özeti yazan<select id="ozet" options="{{ ozetler }}" value="{{ f.ozet }}" onChange="{{ y.ozet }}"></select></label>
+<label for="yedek">O yanıt vermezse<select id="yedek" options="{{ yedekler }}" value="{{ f.yedek }}" onChange="{{ y.yedek }}"></select></label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="taslak" type="checkbox" checked="{{ f.taslak }}" onChange="{{ y.taslak }}">Hiçbiri olmazsa ham metni taslak olarak sakla</label>
+<details class="gel"><summary>Gelişmiş</summary>
+<div>
+<label for="altKlasor">Proje içindeki toplantı klasörü<input id="altKlasor" value="{{ f.altKlasor }}" onChange="{{ y.altKlasor }}"></label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="esitle" type="checkbox" checked="{{ f.esitle }}" onChange="{{ y.esitle }}">Not yazılınca kasanın eşitleme betiğini çalıştır</label>
+<label for="ollamaModel">Ollama modeli<input id="ollamaModel" value="{{ f.ollamaModel }}" onChange="{{ y.ollamaModel }}"></label>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Aşağıdakiler özeti “Başka bir API” yazarken kullanılır.</p>
+<label for="ozApi">Özet API adresi<input id="ozApi" type="url" value="{{ f.ozApi }}" onChange="{{ y.ozApi }}"></label>
+<label for="ozModel">Özet API modeli<input id="ozModel" value="{{ f.ozModel }}" onChange="{{ y.ozModel }}"></label>
+<label for="ozAnahtar">Özet anahtarının ortam değişkeni<input id="ozAnahtar" value="{{ f.ozAnahtar }}" onChange="{{ y.ozAnahtar }}"></label>
+</div></details>
+</sc-if>
+
+<sc-if value="{{ t.sorun }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Sorunlar</h2>
+<sc-if value="{{ sorunYok }}"><p style="margin: 0; color: #bdbde6">Sorun yok. Bir şey ters giderse duvardaki lamba yanar ve sebebi burada yazar.</p></sc-if>
+<sc-for list="{{ sorunlar }}" as="u">
+<div style="padding-bottom: 16px; border-bottom: 2px solid #34346a; display: flex; flex-direction: column; gap: 8px"><b>{{ u.ad }}</b><p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">{{ u.neden }}</p><div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ u.dugmeler }}" as="d"><button type="button" onClick="{{ d.ac }}">{{ d.ad }}</button></sc-for></div></div>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ t.gizli }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25">Verin nereye gidiyor?</h2>
+<sc-for list="{{ yollar }}" as="u">
+<div style="padding-bottom: 14px; border-bottom: 2px solid #34346a; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px"><b>{{ u.ad }}</b><b style="color: {{ u.renk }}">{{ u.yer }}</b><p style="flex-basis: 100%; margin: 0; font-size: 14px; color: #bdbde6">{{ u.neden }}</p></div>
+</sc-for>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Çevrimdışı çalışınca hiçbir şey dışarı gitmez. Özet yazılmaz, ham metin taslak olarak saklanır. Takvim ve model indirme de durur.</p>
+</sc-if>
+
+<sc-if value="{{ ayarda }}">
+<div style="position: sticky; bottom: 0; margin: auto -24px -28px; padding: 14px 24px; background: #1a1a3c; border-top: 2px solid #34346a; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+<span role="status" style="flex: 1 1 {{ kirliEn }}; font-size: 14px; color: {{ kirliRenk }}">{{ kirliAd }}</span>
+<sc-if value="{{ kirli }}"><button type="button" onClick="{{ vazgec }}">Vazgeç</button></sc-if>
+<button type="button" onClick="{{ kaydet }}" style="{{ kaydetStil }}">Ayarları kaydet</button>
+</div>
+</sc-if>
+</div>
+</aside>
+</div>
+</template>
+<script>window.ZABIT = { csrf: "__CSRF_TOKEN__", instance: "__INSTANCE_ID__" };</script>
+<script src="/night/runtime.js"></script>
+<script src="/night/scene.js"></script>
+<script src="/night/english.js"></script>
+<script src="/night/panel.js"></script>
+</body>
+</html>

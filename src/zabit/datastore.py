@@ -99,7 +99,13 @@ def _read_meeting(audio_path: Path, data_dir: Path) -> dict:
 
 
 def save_meeting(
-    audio_path: Path, metadata: MeetingMetadata, data_dir: Path, *, note_path: Path | None = None
+    audio_path: Path,
+    metadata: MeetingMetadata,
+    data_dir: Path,
+    *,
+    note_path: Path | None = None,
+    gaps: list[dict] | None = None,
+    marks: list[dict] | None = None,
 ) -> None:
     """Remember what a recording is called and which note came out of it.
 
@@ -116,6 +122,12 @@ def save_meeting(
         description=metadata.description,
         user_notes=metadata.user_notes,
     )
+    # Left out when unknown: "nothing went missing" and "nobody measured" are
+    # different answers, and the panel shows them differently.
+    if gaps is not None:
+        veri["gaps"] = gaps
+    if marks is not None:
+        veri["marks"] = marks
     try:
         if note_path is not None:
             veri["note"] = str(note_path)
@@ -125,6 +137,11 @@ def save_meeting(
         hedef.write_text(json.dumps(veri, ensure_ascii=False, indent=1), encoding="utf-8")
     except (OSError, ValueError):
         pass
+
+
+def meeting_record(audio_path: Path, data_dir: Path) -> dict:
+    """Everything saved about a recording; an empty dict when nothing was."""
+    return _read_meeting(audio_path, data_dir)
 
 
 def load_meeting(audio_path: Path, data_dir: Path) -> MeetingMetadata:

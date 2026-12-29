@@ -20,6 +20,7 @@ from zabit.config import AppConfig, ResolvedWhisper, default_data_dir
 from zabit.models import MeetingMetadata, Segment, SummaryResult
 from zabit.notifier import DesktopNotifier, Notifier
 from zabit.privacy import check_recorder_allowed
+from zabit.recorders.gaps import parse_gap
 from zabit.recorders import (
     Recorder,
     create_recorder,
@@ -76,6 +77,7 @@ class _Job:
     previous: threading.Event | None
     done: threading.Event = field(default_factory=threading.Event)
     stage: str = ""
+    title: str = ""
 
 
 class PipelineController:
@@ -117,6 +119,12 @@ class PipelineController:
         self._last_summary_markdown = ""
         self._last_meeting_title = ""
         self._last_error: str | None = None
+        self._last_error_audio: Path | None = None
+        self._last_error_title = ""
+        self._marks: list[dict] = []
+        self._mark_id = 0
+        # Gaps of the running recording. None: this recorder does not measure them.
+        self._recording_gaps: list[dict] | None = None
         self._last_channel_levels: str = ""
         self._end_prompted = False
         self._health_warned = False
@@ -192,6 +200,100 @@ class PipelineController:
     def set_live_notes(self, text: str) -> None:
         with self._lock:
             self._live_notes = text
+
+    @property
+    def marks(self) -> list[dict]:
+        """Moments marked in the running recording: {"id", "at", "label"}."""
+        with self._lock:
+            return [dict(m) for m in self._marks]
+
+    def add_mark(self, label: str = "") -> dict | None:
+        """Mark this second of the recording. None when nothing is recording."""
+        with self._lock:
+            if self._state != PipelineState.RECORDING or self._recording_started_at is None:
+                return None
+            self._mark_id += 1
+            mark = {
+                "id": self._mark_id,
+                "at": int(time.monotonic() - self._recording_started_at),
+                "label": label.strip()[:200],
+            }
+            self._marks.append(mark)
+            return dict(mark)
+
+    def rename_mark(self, mark_id: int, label: str) -> bool:
+        with self._lock:
+            for m in self._marks:
+                if m["id"] == mark_id:
+                    m["label"] = label.strip()[:200]
+                    return True
+            return False
+
+    def remove_mark(self, mark_id: int) -> bool:
+        with self._lock:
+            kalan = [m for m in self._marks if m["id"] != mark_id]
+            silindi = len(kalan) != len(self._marks)
+            self._marks = kalan
+            return silindi
+
+    def _marks_as_notes(self, marks: list[dict]) -> str:
+        """The marks in the words of the live notes, which the summary weighs."""
+        if not marks:
+            return ""
+        baslik = "Marked moments:" if self.cfg.general.language == "en" else "İşaretlenen anlar:"
+        satirlar = [
+            f"- [{m['at'] // 3600:02d}:{m['at'] // 60 % 60:02d}:{m['at'] % 60:02d}] {m['label']}".rstrip()
+            for m in marks
+        ]
+        return "\n".join([baslik, *satirlar])
+
+    @property
+    def recording_gaps(self) -> list[dict] | None:
+        with self._lock:
+            return None if self._recording_gaps is None else [dict(g) for g in self._recording_gaps]
+
+    @property
+    def recording_title(self) -> str:
+        with self._lock:
+            return self._active_metadata.title if self._active_metadata else ""
+
+    @property
+    def recording_problem(self) -> dict | None:
+        """What is wrong with the running recording: {"text", "active"}.
+
+        `active` is false once a lost arm has come back. The recorder keeps
+        reporting that one until the end because the note has to say it, but a
+        panel that kept shouting would hide the next real loss.
+        """
+        with self._lock:
+            rec = self._recorder if self._state == PipelineState.RECORDING else None
+        text = getattr(rec, "health_problem", None) if rec is not None else None
+        if not text:
+            return None
+        return {"text": str(text), "active": "kurtarildi" not in str(text)}
+
+    @property
+    def processing_title(self) -> str:
+        with self._lock:
+            return self._jobs[0].title if self._jobs else ""
+
+    @property
+    def last_error_recording(self) -> tuple[Path | None, str]:
+        """The recording behind `last_error`, and its title."""
+        with self._lock:
+            return self._last_error_audio, self._last_error_title
+
+    def dismiss_error(self) -> None:
+        with self._lock:
+            self._last_error = None
+            self._last_error_audio = None
+            self._last_error_title = ""
+
+    def _fail(self, exc: Exception, audio_path: Path | None, title: str) -> None:
+        with self._lock:
+            self._last_error = str(exc)
+            self._last_error_audio = audio_path
+            self._last_error_title = title
 
     @property
     def last_summary_markdown(self) -> str:
@@ -293,12 +395,13 @@ class PipelineController:
         self._ensure_state_notifier()
         self._state_events.put(new_state)
 
-    def _add_job(self, audio_path: Path | None, stage: str) -> _Job:
+    def _add_job(self, audio_path: Path | None, stage: str, title: str = "") -> _Job:
         """Queue a job behind the ones already running. Call with the lock held."""
         job = _Job(
             audio_path=audio_path,
             previous=self._jobs[-1].done if self._jobs else None,
             stage=stage,
+            title=title,
         )
         self._jobs.append(job)
         return job
@@ -406,6 +509,8 @@ class PipelineController:
             self._reminded_minutes = 0
             self._last_error = None
             self._live_notes = ""
+            self._marks = []
+            self._recording_gaps = [] if getattr(rec, "gaps", None) is not None else None
             # Now and not at the end: a daemon that dies mid-meeting must leave
             # the title behind for whoever recovers the audio.
             datastore.save_meeting(out_path, self._active_metadata, self.cfg.resolve_data_dir())
@@ -443,7 +548,11 @@ class PipelineController:
                 title="Toplantı",
                 date=date.today().isoformat(),
             )
-            metadata.user_notes = self._live_notes.strip()
+            marks, self._marks = self._marks, []
+            gaps, self._recording_gaps = self._recording_gaps, None
+            metadata.user_notes = "\n\n".join(
+                p for p in (self._live_notes.strip(), self._marks_as_notes(marks)) if p
+            )
             # Cleared here and not when the job ends: by then the notes may
             # belong to the next meeting.
             self._live_notes = ""
@@ -451,7 +560,7 @@ class PipelineController:
             self._active_event = None
             self._active_metadata = None
             self._recorder_released.clear()
-            job = self._add_job(self._active_recording_path, "transcribing")
+            job = self._add_job(self._active_recording_path, "transcribing", metadata.title)
             self._active_recording_path = None
             self._set_state(PipelineState.PROCESSING)
 
@@ -465,7 +574,7 @@ class PipelineController:
                     audio_path = rec.stop()
                 finally:
                     self._recorder_released.set()
-                    self._log_gaps(rec)
+                    self._log_gaps(rec, gaps)
                 with self._lock:
                     job.audio_path = audio_path
                 levels = describe_channel_levels(rec)
@@ -481,7 +590,9 @@ class PipelineController:
                         if metadata.user_notes
                         else levels
                     )
-                datastore.save_meeting(audio_path, metadata, self.cfg.resolve_data_dir())
+                datastore.save_meeting(
+                    audio_path, metadata, self.cfg.resolve_data_dir(), gaps=gaps, marks=marks
+                )
                 if job.previous is not None:
                     job.previous.wait()
                 resolved = self.cfg.resolve_whisper()
@@ -558,8 +669,7 @@ class PipelineController:
                 )
                 self.surface_note(report.note_path)
             except Exception as exc:
-                with self._lock:
-                    self._last_error = str(exc)
+                self._fail(exc, job.audio_path, metadata.title)
                 self._log(f"isleme hatasi: {metadata.title}: {exc}")
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:
@@ -589,11 +699,15 @@ class PipelineController:
             self._reminded_minutes = minute
             return True
 
-    def _log_gaps(self, rec: Recorder) -> None:
+    def _log_gaps(self, rec: Recorder, found: list[dict] | None = None) -> None:
         """Move what the recorder noticed about missing sound into the day's log."""
         gaps = getattr(rec, "gaps", None)
         for line in gaps.take() if gaps is not None else ():
             self._log(line)
+            gap = parse_gap(line)
+            if gap is not None and found is not None:
+                with self._lock:
+                    found.append(gap)
 
     def check_recording_health(self) -> str | None:
         """Warn once if the running recording has stopped reaching the file.
@@ -607,7 +721,8 @@ class PipelineController:
                 return None
             rec = self._recorder
             warned = self._health_warned
-        self._log_gaps(rec)
+            gaps = self._recording_gaps
+        self._log_gaps(rec, gaps)
         if warned:
             return None
         problem = getattr(rec, "health_problem", None)
@@ -643,12 +758,13 @@ class PipelineController:
         with self._lock:
             if self._state != PipelineState.IDLE:
                 return None
-            job = self._add_job(audio_path, "transcribing")
+            job = self._add_job(audio_path, "transcribing", title or "")
             self._set_state(PipelineState.PROCESSING)
 
         metadata = datastore.load_meeting(audio_path, self.cfg.resolve_data_dir())
         if title:
             metadata.title = title
+        job.title = metadata.title
 
         def _worker() -> None:
             try:
@@ -721,8 +837,7 @@ class PipelineController:
                 )
                 self.surface_note(report.note_path)
             except Exception as exc:
-                with self._lock:
-                    self._last_error = str(exc)
+                self._fail(exc, audio_path, metadata.title)
                 self._log(f"isleme hatasi: {metadata.title}: {exc}")
                 self.notifier.info("İşleme Hatası", str(exc)[:200])
             finally:

@@ -13,6 +13,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
 
 from zabit.audio_devices import list_audio_devices, measure_audio_level
 from zabit.calendar_watcher import authenticate_google_calendar
@@ -20,6 +21,7 @@ from zabit import datastore
 from zabit.config import WHISPER_PROFILES, default_config_dir, default_config_path, default_data_dir, save_config
 from zabit.controller import PipelineController, PipelineState
 from zabit.hardware import HardwareReport, detect_hardware
+from zabit.night_panel import NightPanel, read_asset, render_night_html
 from zabit.privacy import is_loopback_url, privacy_status
 from zabit.retention import AUDIO_EXTENSIONS, is_empty_side_file
 from zabit.summarizer import SUPPORTED_SUMMARIZERS
@@ -94,6 +96,8 @@ class WebUIServer:
 
         self._hw_cache: HardwareReport | None = None
         self._hw_cache_at = 0.0
+
+        self.night = NightPanel(self)
 
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -230,6 +234,7 @@ class WebUIServer:
                     "retention_days": cfg.recorder.retention_days,
                     "auto_detect_calls": cfg.recorder.auto_detect_calls,
                     "call_detect_seconds": cfg.recorder.call_detect_seconds,
+                    "auto_start_calls": cfg.recorder.auto_start_calls,
                 },
                 "whisper": {
                     "backend": cfg.whisper.backend,
@@ -325,6 +330,8 @@ class WebUIServer:
             cfg.recorder.monitor_device = str(rec["monitor_device"] or "").strip()
         if "auto_detect_calls" in rec:
             cfg.recorder.auto_detect_calls = bool(rec["auto_detect_calls"])
+        if "auto_start_calls" in rec:
+            cfg.recorder.auto_start_calls = bool(rec["auto_start_calls"])
         if "call_detect_seconds" in rec:
             cfg.recorder.call_detect_seconds = max(2, int(rec["call_detect_seconds"]))
 
@@ -394,6 +401,11 @@ class WebUIServer:
             cfg.claude.save_draft_on_failure = bool(cl["save_draft_on_failure"])
 
         save_config(cfg, self.config_path)
+        # Turned on here, the calendar used to stay unwatched until a restart.
+        if self.daemon is not None and hasattr(self.daemon, "ensure_calendar_poller"):
+            self.daemon.ensure_calendar_poller()
+        if cal:
+            self.night.forget_calendar()
         return self.build_status_payload()
 
     def save_google_credentials(self, raw_json: str) -> None:
@@ -428,6 +440,7 @@ class WebUIServer:
         def _worker() -> None:
             try:
                 self._auth_fn(creds, token)
+                self._calendar_sign_in_changed()
             except Exception as exc:
                 with self._auth_lock:
                     self._auth_error = str(exc)
@@ -437,10 +450,17 @@ class WebUIServer:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _calendar_sign_in_changed(self) -> None:
+        self.night.forget_calendar()
+        watcher = getattr(self.daemon, "watcher", None)
+        if hasattr(watcher, "forget_service"):
+            watcher.forget_service()
+
     def google_logout(self) -> None:
         token = self.controller.cfg.calendar.token_file
         if token.exists():
             token.unlink()
+        self._calendar_sign_in_changed()
         with self._auth_lock:
             self._auth_error = None
 
@@ -542,6 +562,14 @@ class WebUIServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def _send_bytes(self, raw: bytes, kind: str) -> None:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+
             def _check_csrf_and_origin(self) -> bool:
                 origin = self.headers.get("Origin")
                 if origin and not (
@@ -581,6 +609,39 @@ class WebUIServer:
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(html)
+                    return
+
+                url = urlsplit(self.path)
+                if url.path == "/night":
+                    self._send_bytes(
+                        render_night_html(server_ref.csrf_token, server_ref.instance_id),
+                        "text/html; charset=utf-8",
+                    )
+                    return
+
+                if url.path.startswith("/night/"):
+                    asset = read_asset(url.path[len("/night/"):])
+                    if asset is not None:
+                        self._send_bytes(*asset)
+                        return
+
+                if url.path == "/api/night/live":
+                    since = parse_qs(url.query).get("since", ["0"])[0]
+                    self._send_json(
+                        HTTPStatus.OK, server_ref.night.live(int(since) if since.isdigit() else 0)
+                    )
+                    return
+
+                if self.path == "/api/night/status":
+                    self._send_json(HTTPStatus.OK, server_ref.night.status())
+                    return
+
+                if self.path == "/api/night/recordings":
+                    self._send_json(HTTPStatus.OK, {"recordings": server_ref.night.recordings()})
+                    return
+
+                if self.path == "/api/night/devices":
+                    self._send_json(HTTPStatus.OK, server_ref.night.devices())
                     return
 
                 if self.path == "/api/status":
@@ -651,7 +712,41 @@ class WebUIServer:
                         server_ref.controller.set_live_notes(str(body.get("notes", "")))
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
+                    if self.path == "/api/marks/add":
+                        mark = server_ref.controller.add_mark(str(body.get("label", "")))
+                        if mark is None:
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt sürmüyor."})
+                            return
+                        self._send_json(HTTPStatus.OK, mark)
+                        return
+                    if self.path in ("/api/marks/rename", "/api/marks/remove"):
+                        mark_id = int(body.get("id", 0))
+                        done = (
+                            server_ref.controller.rename_mark(mark_id, str(body.get("label", "")))
+                            if self.path.endswith("rename")
+                            else server_ref.controller.remove_mark(mark_id)
+                        )
+                        if not done:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "İşaret bulunamadı."})
+                            return
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/error/dismiss":
+                        server_ref.controller.dismiss_error()
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/error/retry":
+                        server_ref.night.retry_failed()
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
                     if self.path == "/api/audio/test":
+                        # The recorder owns the audio devices while it runs.
+                        if server_ref.controller.state == PipelineState.RECORDING:
+                            self._send_json(
+                                HTTPStatus.CONFLICT,
+                                {"error": "Kayıt sürerken deneme yapılamaz, seviyeler zaten görünüyor."},
+                            )
+                            return
                         source_id = str(body.get("source_id", "")).strip() or None
                         metrics = measure_audio_level(source_id, duration=2.0)
                         self._send_json(HTTPStatus.OK, metrics)
@@ -689,6 +784,7 @@ class WebUIServer:
             ) from exc
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
+        self.night.start()
         try:
             rt = self._runtime_file()
             rt.parent.mkdir(parents=True, exist_ok=True)
@@ -708,6 +804,7 @@ class WebUIServer:
         return self.url
 
     def stop(self) -> None:
+        self.night.stop()
         if self._httpd is not None:
             self._httpd.shutdown()
             self._httpd.server_close()

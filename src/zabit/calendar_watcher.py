@@ -166,12 +166,45 @@ def authenticate_google_calendar(credentials_path: Path, token_path: Path) -> An
     return creds
 
 
+class CalendarSignInNeeded(RuntimeError):
+    """The saved sign-in no longer works; only the user can renew it."""
+
+
+def saved_calendar_service(token_path: Path) -> Any:
+    """Calendar service from the saved sign-in, never opening a browser.
+
+    A panel that is merely open must not put a Google window on the screen,
+    which is what authenticate_google_calendar does when the token is dead.
+    """
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    try:
+        creds = Credentials.from_authorized_user_file(str(token_path), CALENDAR_SCOPES)
+        if not creds.valid:
+            creds.refresh(Request())
+    except (RefreshError, ValueError) as exc:
+        raise CalendarSignInNeeded(str(exc)) from exc
+    return build("calendar", "v3", credentials=creds, cache_discovery=False)
+
+
 class GoogleCalendarWatcher:
     """Polls Google Calendar for upcoming meetings (read-only)."""
 
     def __init__(self, cfg: CalendarConfig, *, service: Any | None = None) -> None:
         self.cfg = cfg
         self._service = service
+
+    @property
+    def signed_in(self) -> bool:
+        """False when asking Google would mean opening a sign-in page."""
+        return self._service is not None or self.cfg.token_file.exists()
+
+    def forget_service(self) -> None:
+        """Drop the connection, so the next request uses the current sign-in."""
+        self._service = None
 
     def _get_service(self) -> Any:
         if self._service is not None:
