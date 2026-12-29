@@ -44,8 +44,8 @@ window.NightScene = class extends TemplatePanel {
     if (this.sorunSay(s)) { if (yan) [[52, .07], [38, .1], [26, .14]].forEach(([q, a]) => { g.fillStyle = `rgba(255,70,70,${a})`; g.beginPath(); g.arc(908, 72, q, 0, 7); g.fill(); }); for (let y = 56; y < 82; y += 2) { const d = (82 - y) / 26, w = Math.round(7 * Math.sqrt(Math.max(0, 1 - d * d))) * 2; b(yan ? '#ff4b4b' : '#c42f38', 908 - w, y, w * 2, 2); if (w > 6) b('#ff9a8a', 908 - w + 2, y, 6, 2); } b(yan ? '#fff0d8' : '#ff8f80', 904, 68, 8, 10); }
     // yonlendirici: yesil hicbir sey cikmiyor, sari disari veri gidiyor
     const dis = this.disari(s).length, r = dis ? '#ffc04d' : '#6fe0a0'; for (let i = 0; i < 4; i++) b(!dis || sakin || Math.sin(k * .9 + i * 2.1) > -.2 ? r : '#3a3324', 296 + i * 10, 525, 6, 4); if (dis && (sakin || k % 8 < 5)) { b(r, 300, 478, 4, 4); b(r, 372, 478, 4, 4); }
-    // kasa isigi: arkada islenen toplantinin ilerlemesi
-    const is = s.mod === 'isle' ? s.adim / 9 : s.kuyruk !== null ? s.kuyruk / 45 : null; if (is !== null) { b('#1b1233', 1035, 654, 8, 94); const h = Math.max(6, Math.round(is * 46) * 2); b('#b88cff', 1037, 746 - h, 4, h); if (yan) b('#f0e4ff', 1037, 746 - h, 4, 4); }
+    // kasa isigi: is suruyorsa asagi yukari gezer, yuzde soylemez
+    if (s.mod === 'isle' || s.kuyruk !== null) { b('#1b1233', 1035, 654, 8, 94); const y = 690 + Math.round(17 * Math.sin(k / 7)) * 2; b('#b88cff', 1037, y, 4, 22); b('#f0e4ff', 1037, y + 9, 4, 4); }
     // disket: kaydedilmemis ayar varsa parlar
     if (this.kirli(s) && yan) { g.strokeStyle = '#ffe27a'; g.lineWidth = 4; g.strokeRect(1194, 420, 48, 48); b('#ffe27a', 1204, 444, 28, 4); }
   }
@@ -86,12 +86,12 @@ window.NightScene = class extends TemplatePanel {
       m('#ff8f80', 5, 51 - son[0] * 38, 5, 1 + son[0] * 38); m('#7d2440', 14, 12, 5, 39); m('#ffb4a6', 14, 51, 5, 1);
     } else if (s.mod === 'kayit') {
       zemin('#0b3546', '#15647c'); f('#ff7d7d', 10, 2, 2, 2); f('#1c6379', 5, 27, 74, 1);
-      for (let i = 0; i < 48; i++) { const v = al(i), o = i > 41 ? .75 + .25 * Math.sin(k * 1.7 + i) : 1, a = .5 + v[0] * 17 * o, b = .5 + v[1] * 17 * o; f(i > 41 ? '#e6fdff' : '#7fdcff', 6 + i * 1.5, 17 - a / 2, 1, a); f(i > 41 ? '#ffe6f0' : '#ffb3d1', 6 + i * 1.5, 38 - b / 2, 1, b); }
-      const z = .8 + .2 * Math.sin(k * 1.3); for (let i = 0; i < 13; i++) { m(son[0] * (s.zayif ? .3 : 1) * z * 13 > i ? (s.zayif ? '#ffc04d' : '#7fdcff') : '#15485c', 4, 50 - i * 3, 7, 2); m(son[1] * z * 13 > i ? '#ffb3d1' : '#15485c', 13, 50 - i * 3, 7, 2); }
+      for (let i = 0; i < 48; i++) { const v = al(i), a = .5 + v[0] * 17, b = .5 + v[1] * 17; f(i > 41 ? '#e6fdff' : '#7fdcff', 6 + i * 1.5, 17 - a / 2, 1, a); f(i > 41 ? '#ffe6f0' : '#ffb3d1', 6 + i * 1.5, 38 - b / 2, 1, b); }
+      for (let i = 0; i < 13; i++) { m(son[0] * (s.zayif ? .3 : 1) * 13 > i ? (s.zayif ? '#ffc04d' : '#7fdcff') : '#15485c', 4, 50 - i * 3, 7, 2); m(son[1] * 13 > i ? '#ffb3d1' : '#15485c', 13, 50 - i * 3, 7, 2); }
     } else if (s.mod === 'isle') {
-      zemin('#2b1c55', '#49338a'); const t = (s.adim * 10 + k % 10) / 90 * 20;
-      for (let i = 0; i < 10; i++) { const w = 18 + (i * 17) % 24, d = Math.min(w, Math.max(0, (t - i * 1.8) * 14)); f('#46327f', 19, 9 + i * 4, w, 1); if (d) f(i % 4 ? '#d9c4ff' : '#ffffff', 19, 9 + i * 4, d, i % 4 ? 1 : 2); }
-      for (let i = 0; i < 3; i++) { const a = Math.floor(s.adim / 3); m(i < a ? '#d9c4ff' : '#46327f', 4, 9 + i * 15, 16, 11); if (i === a) m('#ffffff', 4, 9 + i * 15, 16 * ((s.adim % 3 + (k % 10) / 10) / 3), 11); }
+      zemin('#2b1c55', '#49338a'); const t = Math.floor(k / 2) % 14;
+      for (let i = 0; i < 10; i++) { const w = 18 + (i * 17) % 24, d = t - i; f(d === 0 ? '#ffffff' : d === 1 ? '#d9c4ff' : d === 2 ? '#8a6fd0' : '#5a4399', 19, 9 + i * 4, w, 1); }
+      for (let i = 0; i < 3; i++) { const a = Math.floor(s.adim / 3); m(i < a ? '#d9c4ff' : '#46327f', 4, 9 + i * 15, 16, 11); if (i === a) m('#ffffff', 10 + 6 * Math.sin(k / 5), 9 + i * 15, 4, 11); }
     } else if (s.mod === 'bitti') {
       zemin('#6a4c2c', '#8f6a40'); f('#fff6dc', 20, 9, 32, 41); f('#c9a770', 24, 13, 17, 2); for (let i = 0; i < 4; i++) f('#d8c398', 24, 18 + i * 3, 24 - (i % 2) * 7, 1);
       for (let i = 0; i < 8; i++) f('#2b8f7c', 29 + i / 2, 36 + i / 2, 1.5, 2.5); for (let i = 0; i < 18; i++) f('#2b8f7c', 33 + i / 2, 39.5 - i / 2, 1.5, 2.5);
