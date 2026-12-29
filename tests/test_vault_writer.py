@@ -1,5 +1,6 @@
 """Tests for Markdown/Obsidian vault writer, Unicode slugification, and approval queue."""
 
+from datetime import date
 from pathlib import Path
 
 from zabit.config import VaultConfig
@@ -66,3 +67,34 @@ def test_write_to_vault_unknown_project_goes_to_inbox(tmp_path: Path):
     assert report.note_path.parent == tmp_path / "Inbox"
     assert report.queue_path is None
     assert report.tasks_added == 0
+
+
+def _header(note: Path) -> dict[str, str]:
+    block = note.read_text(encoding="utf-8").split("---\n")[1]
+    return dict(line.split(": ", 1) for line in block.splitlines())
+
+
+def test_note_header_carries_its_own_dates_and_status(tmp_path: Path):
+    vault_cfg = VaultConfig(path=tmp_path, auto_sync=False)
+    meta = MeetingMetadata(title="Late Write-up", date="2020-01-02")
+    summary = SummaryResult(project="", summary_markdown="created: 1999-01-01", my_tasks=[])
+    today = date.today().isoformat()
+
+    note = write_to_vault(vault_cfg, meta, summary, "[00:01] Test.").note_path
+    header = _header(note)
+    assert header["date"] == "2020-01-02"
+    assert (header["created"], header["modified"], header["status"]) == (today, today, "active")
+
+    # Rewriting keeps the day the note was first written.
+    note.write_text(
+        note.read_text(encoding="utf-8").replace(f"created: {today}", "created: 2020-01-05", 1),
+        encoding="utf-8",
+    )
+    write_to_vault(vault_cfg, meta, summary, "[00:01] Test.", replace=note)
+    header = _header(note)
+    assert (header["created"], header["modified"]) == ("2020-01-05", today)
+
+    # A note from before these fields existed has only the body's look-alike.
+    note.write_text("---\ntitle: Old\n---\n\ncreated: 1999-01-01\n", encoding="utf-8")
+    write_to_vault(vault_cfg, meta, summary, "[00:01] Test.", replace=note)
+    assert _header(note)["created"] == today
