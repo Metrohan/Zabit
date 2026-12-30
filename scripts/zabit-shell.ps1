@@ -261,14 +261,18 @@ function Invoke-Zabit {
             # koscarken 'zb panel' portu alamayip yigin izi basiyordu. Once
             # sessizce "calisiyor" gorunuyordu, cunku o sessizlik kusur 12'nin
             # kendisiydi: iki sunucu ayni portu paylasiyordu.
+            #
+            # Panel artik tarayicida degil, Zabit'in kendi penceresinde acilir
+            # (29 Aralik). 'zabit ui' calisan bir Zabit bulursa onun penceresi
+            # olur ya da acik pencereyi one getirir; bulamazsa kendisi baslar ve
+            # pencere kapaninca biter. pythonw ile ayrik baslatiliyor: konsoldan
+            # baslatilsa pencere acik kaldikca kabuk kilitli kalirdi.
             $d = Get-ZabitDurum -Ayar $ayar
-            if ($d) {
-                $url = "http://127.0.0.1:$($ayar.Port)/"
-                Write-Host "zabit: calisan panel aciliyor -> $url"
-                Start-Process $url
-                return
-            }
-            Invoke-ZabitCli -Ayar $ayar -ZabitArgs @('ui', '--port', "$($ayar.Port)")
+            $argv = @('-m', 'zabit')
+            if (Test-Path $ayar.Config) { $argv += @('--config', "`"$($ayar.Config)`"") }
+            $argv += @('ui', '--port', "$($ayar.Port)")
+            Write-Host ("zabit: " + $(if ($d) { 'calisan panelin penceresi aciliyor' } else { 'panel aciliyor' }))
+            Start-Process -FilePath $ayar.PythonW -ArgumentList $argv -WorkingDirectory $ayar.Home | Out-Null
             return
         }
         '^(kapat|stop-daemon)$' {

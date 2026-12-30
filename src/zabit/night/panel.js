@@ -109,7 +109,7 @@
         if (kayit) {
           yeni.isaretler = n.marks.map((m) => ({ id: m.id, t: m.at, ad: this.yazilan[m.id] ?? m.label }));
           yeni.bosluk = (n.gaps || []).filter((b) => b.side !== "mic").map((b) => [b.at, b.seconds]);
-        } else { yeni.kesikBas = null; yeni.zayif = false; }
+        } else { yeni.kesikBas = null; yeni.zayif = false; yeni.zayifKapali = false; yeni.sisKapali = false; yeni.iptalSor = false; }
       }
       if (s.kf === null) yeni.f = formOf(st); else yeni.f = { ...s.f, cevrimdisi: st.privacy.offline };
       if (once && s.kuyruk !== null && !isler && !n.error) this.haber("Önceki toplantının notu kasada");
@@ -170,6 +170,7 @@
       try { await is(); if (tamam) this.haber(tamam); return true; } catch (e) { this.haber(e.message, 6000); return false; } finally { this.setState({ mesgul: false }); this.durumAl(); }
     }
     basla() { return this.yap(async () => { await ask("/api/recording/start", { title: this.state.baslik.trim() }); this.setState({ baslik: "", sekme: "not", kopya: false, live: null, sn: 0 }); }); }
+    iptalEt() { return this.yap(async () => { await ask("/api/recording/cancel", {}); this.setState({ iptalSor: false, live: null, sn: 0 }); }, "Kayıt silindi, özet yazılmayacak"); }
     bitir() {
       return this.yap(async () => {
         if (this.notKayit) await ask("/api/notes", { notes: this.state.notlar });
@@ -202,6 +203,10 @@
     async sesDene() {
       if (this.state.dene === "dinle") return; this.setState({ dene: "dinle" });
       try { const r = await ask("/api/audio/test", { source_id: this.state.f.mik }); this.setState({ dene: r.has_signal ? "var" : "yok" }); } catch (e) { this.setState({ dene: "" }); this.haber(e.message, 6000); }
+    }
+    async hopDene() {
+      if (this.state.hop === "cal") return; this.setState({ hop: "cal" });
+      try { const r = await ask("/api/audio/test-output", { monitor_id: this.state.f.sis }); this.setState({ hop: r.has_signal ? "var" : "yok" }); } catch (e) { this.setState({ hop: "" }); this.haber(e.message, 6000); }
     }
     kopyala() { navigator.clipboard.writeText(this.state.st.last_share_text).then(() => { this.setState({ kopya: true }); clearTimeout(this.t4); this.t4 = setTimeout(() => this.setState({ kopya: false }), 2500); }).catch(() => this.haber("Kopyalanamadı")); }
 
@@ -242,8 +247,8 @@
       const uyarilar = [
         ...(s.koptu ? [{ ad: c("Zabıt yanıt vermiyor. Kapanmış olabilir; açılınca bu sayfa kendiliğinden bağlanır."), stil: serit("#ff6b6b", "#22060c"), dugmeler: [] }] : []),
         ...(kesik ? [{ ad: (en ? `A sound source has been lost for ${sayi} seconds: ` : `Ses kaynağı ${sayi} saniyedir kayıp: `) + (s.live?.problem?.text || ""), stil: serit("#ff6b6b", "#22060c"), dugmeler: [dg("Ses kaynağına bak", ac("ses"))] }] : []),
-        ...(kayitta && s.zayif ? [{ ad: c("Mikrofonun çok zayıf geliyor. Yaklaş ya da başka bir mikrofon seç."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses"))] }] : []),
-        ...(kayitta && s.sisYok ? [{ ad: c("Karşı taraftan henüz hiç ses gelmedi. Konuşan varsa ses kaynağını kontrol et."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses"))] }] : []),
+        ...(kayitta && s.zayif && !s.zayifKapali ? [{ ad: c("Mikrofonun çok zayıf geliyor. Yaklaş ya da başka bir mikrofon seç."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses")), dg("Kapat", () => set({ zayifKapali: true }))] }] : []),
+        ...(kayitta && s.sisYok && !s.sisKapali ? [{ ad: c("Karşı taraftan henüz hiç ses gelmedi. Konuşan varsa ses kaynağını kontrol et."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses")), dg("Kapat", () => set({ sisKapali: true }))] }] : []),
         ...sorunlar.map((u) => ({ ad: u.ad, stil: serit("#ff9d8a", "#22060c"), dugmeler: [dg("Ayrıntıya bak", ac("sorun")), u.dugmeler[0]].filter(Boolean) })),
       ];
 
@@ -296,7 +301,7 @@
         ozetVar: !!rep && s.mod !== "kayit" && !isle, ozet, notYolu: rep?.note_path || "", gorevAd: rep ? (en ? `Tasks added to your to-do list: ${rep.tasks_added}` : `Yapılacaklar listene ${rep.tasks_added} görev eklendi.`) : "", notDurum: c(s.notDurum),
         isleniyor: isler(st), isAd: c(isle ? "İşlenen toplantı: " : "Önceki toplantı arkada işleniyor: ") + baslik(n?.processing_title || "") + (st?.processing_count > 1 ? c(", sırada bekleyen: ") + (st.processing_count - 1) : ""),
         adimlar: ["Yazıya dökülüyor", "Özetleniyor", "Kasaya kaydediliyor"].map((a, i) => ({ ad: c(a), stil: { padding: "10px 12px", background: i < kAdim ? "#cdb0ff" : i === kAdim ? "#4b3787" : "#2a2a57", color: i < kAdim ? "#1d1038" : "#ebeaff", fontWeight: i === kAdim ? 700 : 500 } })),
-        renk: D[1], durumAd: D[0], durumAlt: D[2], kayitta, bosta: !!st && !kayitta, sure: this.sure(s.sn), isaretle: () => this.isaretle(), bitir: () => this.bitir(), basla: () => this.basla(), baslik: s.baslik, baslikYaz: (e) => set({ baslik: e.target.value }),
+        renk: D[1], durumAd: D[0], durumAlt: D[2], kayitta, bosta: !!st && !kayitta, sure: this.sure(s.sn), isaretle: () => this.isaretle(), bitir: () => this.bitir(), iptalYok: !s.iptalSor, iptalSoruluyor: !!s.iptalSor, iptalSor: () => set({ iptalSor: true }), iptalVazgec: () => set({ iptalSor: false }), iptalEt: () => this.iptalEt(), basla: () => this.basla(), baslik: s.baslik, baslikYaz: (e) => set({ baslik: e.target.value }),
         izAlt: s.mod === "bos" ? c("Kayıt başlayınca burada çizilir") : kayitta ? s.isaretler.length + c(" işaret, ") + (gN == null ? c("ses boşluğu ölçülmüyor") : gN.length ? gN.length + c(" ses boşluğu") : c("ses boşluğu yok")) : "",
         sekmeler: Object.keys(sekme).map((k) => ({ ad: c(sekme[k]), acik: s.sekme === k, ac: () => { set({ sekme: k }); if (k === "ses") this.aygitAl(); if (k === "kayit") this.kayitAl(); }, stil: { ...sec(s.sekme === k), fontSize: "14px", lineHeight: 1.2, padding: "0 2px", ...(k === "sorun" && sorunlar.length && s.sekme !== k ? { color: "#ffaaa3", fontWeight: 700 } : {}) } })),
         t: { [s.sekme]: true }, f: s.f, y, notlar: s.notlar, notYaz: (e) => this.notYaz(e.target.value),
@@ -305,6 +310,7 @@
         kayitlar: suz.map((k) => ({ ad: baslik(k.title), gun: gun(k), sure: k.seconds === null ? c("süresi bilinmiyor") : uzun(k.seconds), boyut: Math.max(1, Math.round(k.size / 1048576)) + " MB", metin: c(k.busy ? "Şu an kaydediliyor ya da işleniyor" : k.has_transcript ? "Metni hazır, yeniden dinlenmez" : "Metni yok, ses yeniden dinlenir"), ses: k.gaps === null ? c("Ses boşluğu ölçülmemiş") : k.gaps ? k.gaps + c(" yerde ses boşluğu var, sessizlik de olabilir") : c("Ses eksiksiz"), renk: k.gaps === null ? "#bdbde6" : k.gaps ? "#ffaaa3" : "#a9e8d6", dugme: c(s.yenile === k.filename ? "Sıraya alındı" : "Yeniden özetle"), ozetle: () => this.yap(async () => { await ask("/api/recordings/reprocess", { filename: k.filename }); this.setState({ yenile: k.filename }); }, "Yeniden özetleniyor") })),
         yerler: [["Bu bilgisayarda", "local"], ["API ile", "api"]].map(([a, v]) => ({ ad: c(a), acik: s.f.yer === v, sec: () => yaz("yer", v), stil: sec(s.f.yer === v) })),
         sesDene: () => this.sesDene(), sesDeneKapali: kayitta, sesDeneAd: c(kayitta ? "Kayıt sürerken seviyeler yukarıda" : { dinle: "Dinliyorum, bir şey söyle", var: "Mikrofon duyuluyor, yeniden dene", yok: "Ses gelmedi, yeniden dene" }[s.dene] || "Mikrofonu 2 saniye dene"),
+        hopDene: () => this.hopDene(), hopDeneAd: c(kayitta ? "Kayıt sürerken hoparlör denenmez" : { cal: "Ses çalıyorum, dinle", var: "Kayda ses geldi, duyduysan tamam", yok: "Kayda ses gelmedi, yeniden dene" }[s.hop] || "Hoparlörü 2 saniye dene"),
         kopyaAd: c(s.kopya ? "Kopyalandı" : "Ekip için kopyala"), kopyala: () => this.kopyala(),
       };
       function isler(q) { return !!q && q.processing_count > 0; }

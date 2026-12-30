@@ -71,6 +71,10 @@ windows = [
     "pyaudiowpatch>=0.2.12.6",
     "winotify>=1.1.0",
 ]
+# Zabıt's own window for `zabit ui`; without it the panel opens in a browser window.
+window = [
+    "pywebview>=5.0",
+]
 tray = [
     "pystray>=0.19.5",
     "Pillow>=10.0.0",

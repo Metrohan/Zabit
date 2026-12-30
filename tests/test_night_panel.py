@@ -254,6 +254,7 @@ def test_devices_are_not_listed_while_recording(panel):
     client.post("/api/recording/start", json={})
     assert client.get("/api/night/devices").json()["microphones"] == [{"id": "Mic B"}]
     assert client.post("/api/audio/test", json={}).status_code == 409
+    assert client.post("/api/audio/test-output", json={}).status_code == 409
     assert len(calls) == 1
     _finish(ctrl)
 
@@ -426,3 +427,78 @@ def test_background_watcher_never_opens_interactive_sign_in(tmp_path, monkeypatc
     )
     with pytest.raises(CalendarSignInNeeded):
         daemon.watcher._get_service()
+
+
+def _second_ui(tmp_path, monkeypatch, port, *flags):
+    """Run `zabit ui` on a port that is already taken; return (exit code, opened urls)."""
+    from zabit import cli
+    from zabit.config import save_config
+
+    cfg = AppConfig(
+        general=GeneralConfig(language="tr", data_dir=str(tmp_path / "data2")),
+        vault=VaultConfig(path=tmp_path / "vault", auto_sync=False),
+        calendar=CalendarConfig(enabled=False, credentials_file=tmp_path / "c.json", token_file=tmp_path / "t.json"),
+    )
+    cfg_path = save_config(cfg, tmp_path / "second" / "config.toml")
+    opened = []
+    monkeypatch.setattr(cli, "open_app_window", lambda url, **_k: opened.append(url) or "test")
+    code = cli.main(["--config", str(cfg_path), "ui", "--port", str(port), *flags])
+    return code, opened
+
+
+def test_a_second_ui_shows_the_running_panel_instead_of_dying_unseen(panel, tmp_path, monkeypatch, capsys):
+    _ctrl, server, client, _seen = panel
+    port = server._httpd.server_address[1]
+    assert _second_ui(tmp_path, monkeypatch, port) == (0, [f"http://127.0.0.1:{port}/"])
+    assert "zaten çalışıyor" in capsys.readouterr().out
+    # The running one is untouched: same instance, its runtime file still there.
+    assert client.get("/api/night/status").json()["instance_id"] == server.instance_id
+    assert server._runtime_file().exists()
+    # Asked not to open a window, it stays the plain refusal it was.
+    assert _second_ui(tmp_path, monkeypatch, port, "--no-browser") == (1, [])
+
+
+def test_a_second_ui_brings_back_the_window_zabit_owns(panel, tmp_path, monkeypatch, capsys):
+    from zabit import cli, desktop_app
+
+    _ctrl, server, client, _seen = panel
+    port = server._httpd.server_address[1]
+    home = server.config_path.parent
+    # No window of its own (a daemon, or the browser fallback): nothing to show.
+    assert client.post("/api/window/show", json={}).json() == {"shown": False}
+    assert desktop_app.show_running_window(home) is False
+    shown = []
+    server.show_window = lambda: shown.append(1) or True
+    assert desktop_app.show_running_window(home) is True and shown == [1]
+    # It needs the token like every other change.
+    assert httpx.post(f"http://127.0.0.1:{port}/api/window/show", json={}, trust_env=False).status_code == 403
+    # The second `zabit ui` finds the running one through its runtime file.
+    monkeypatch.setattr(cli, "show_running_window", lambda _dir: desktop_app.show_running_window(home))
+    assert _second_ui(tmp_path, monkeypatch, port) == (0, [])
+    assert shown == [1, 1] and "öne getirildi" in capsys.readouterr().out
+
+
+def test_a_second_ui_opens_nothing_when_the_port_belongs_to_another_program(tmp_path, monkeypatch, capsys):
+    import socket
+
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen(1)
+        assert _second_ui(tmp_path, monkeypatch, other.getsockname()[1]) == (1, [])
+    assert "zaten dinleniyor" in capsys.readouterr().out
+
+
+def test_the_speaker_test_tells_its_own_tone_from_stale_noise():
+    import random
+
+    rate = 48000
+    tone = audio_devices.tone_pcm16(rate, 1.0, 1)
+    assert audio_devices.tone_share(tone, rate) > 0.9
+    rng = random.Random(7)
+    noise = array.array("h", [rng.randint(-30000, 30000) for _ in range(rate)])
+    assert audio_devices.levels_from_pcm16(noise)["has_signal"] is True
+    assert audio_devices.tone_share(noise, rate) < audio_devices.TONE_SHARE_FLOOR / 5
+    under_music = array.array("h", [t + n // 6 for t, n in zip(tone, noise)])
+    assert audio_devices.tone_share(under_music, rate) > audio_devices.TONE_SHARE_FLOOR
+    assert audio_devices.tone_share(array.array("h", [0] * 100), rate) == 0.0
+    assert len(audio_devices.tone_pcm16(rate, 0.5, 2)) == rate

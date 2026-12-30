@@ -50,6 +50,7 @@ def run_tray(
     *,
     panel_url: str | None = None,
     on_quit: Callable[[], None] | None = None,
+    open_panel: Callable[[], None] | None = None,
 ) -> None:
     """Start the blocking pystray event loop."""
     try:
@@ -92,7 +93,9 @@ def run_tray(
         controller.stop_and_process(background=True)
 
     def _open_panel(_icon, _item) -> None:
-        if panel_url:
+        if open_panel:
+            open_panel()
+        elif panel_url:
             open_app_window(panel_url)
 
     def _open_last_note(_icon, _item) -> None:

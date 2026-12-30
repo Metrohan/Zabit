@@ -98,6 +98,14 @@ def _read_meeting(audio_path: Path, data_dir: Path) -> dict:
     return veri if isinstance(veri, dict) else {}
 
 
+def forget_meeting(audio_path: Path, data_dir: Path) -> None:
+    """Drop what was remembered about a recording that was thrown away."""
+    try:
+        _meeting_path(audio_path, data_dir).unlink()
+    except OSError:
+        pass
+
+
 def save_meeting(
     audio_path: Path,
     metadata: MeetingMetadata,

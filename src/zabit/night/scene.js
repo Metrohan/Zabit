@@ -19,17 +19,31 @@ window.NightScene = class extends TemplatePanel {
   }
   // iki tam cizim arasinda yalniz ekranlar yenilenir, odanin geri kalani ayni kalir
   oyunKare() {
-    if (this.state.mod !== 'bos' || this.kayan >= 0 || !this.cv || !this.yuklendi || (this.mq && this.mq.matches)) return; const g = this.cv.getContext('2d');
+    if ((this.state.mod !== 'bos' && !this.state.koptu) || this.kayan >= 0 || !this.cv || !this.yuklendi || (this.mq && this.mq.matches)) return; const g = this.cv.getContext('2d');
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.beginPath(); g.rect(776, 200, 456, 244); g.clip(); this.odaCiz(g); g.restore();
   }
   ciz() {
     const sakin = this.mq && this.mq.matches; if (!sakin) this.kare += this.state.mod === 'bos' || this.state.mod === 'bitti' ? 2 : 1;
     const iz = [this.izcv, this.trail, this.trail.length, this.state.mod, this.state.isaretler, this.state.bosluk, this.state.kesikBas]; if (!this.izOnce || iz.some((v, i) => v !== this.izOnce[i])) { this.izOnce = iz; this.cizIz(); }
     if (!this.cv || !this.yuklendi) return;
-    this.odaCiz(this.cv.getContext('2d'));
+    this.odaCiz(this.cv.getContext('2d')); this.yanCiz();
+  }
+  // Oda cizimi 1536 pikselden genis de olabilir (room-wide.png: ortasi bu odanin aynisi,
+  // iki yani odanin devami). Karakter hep ayni boyda kalir; pencere ne kadar genisse
+  // odanin o kadari gorunur. Dosya yoksa yanlar bos kalir, oda aynalanmaz.
+  yanCiz() {
+    const kap = this.cv.closest('.sahnekap'); if (!kap) return;
+    if (this.genis === undefined) { this.genis = null; const r = new Image(); r.onload = () => { if (r.naturalHeight === 864 && r.naturalWidth > 1536) this.genis = r; }; r.src = '/night/room-wide.png'; }
+    if (!this.genis) return;
+    if (!this.yancv) {
+      const c = this.yancv = document.createElement('canvas'); c.className = 'yan'; c.setAttribute('aria-hidden', 'true'); c.width = this.genis.naturalWidth; c.height = 864;
+      c.getContext('2d').drawImage(this.genis, 0, 0); kap.insertBefore(c, kap.firstChild); kap.style.setProperty('--oran', 1536 / c.width);
+    }
+    const h = this.cv.clientHeight; if (h !== this.yanBoy) { this.yanBoy = h; this.yancv.style.height = h + 'px'; this.yancv.style.width = Math.round(h * this.yancv.width / 864) + 'px'; }
   }
   odaCiz(g) {
-    const sakin = this.mq && this.mq.matches, s = this.state, k = this.kare, W = 1536, H = 864;
+    // Zabit yanit vermiyorsa son ekran donup kalmaz: oda bostaki haline doner, oyun oynar
+    const sakin = this.mq && this.mq.matches, s0 = this.state, s = s0.koptu ? { ...s0, mod: 'bos', kesikBas: null, kuyruk: null } : s0, k = this.kare, W = 1536, H = 864;
     const kesik = s.kesikBas !== null, yaz = s.mod === 'kayit' && !kesik;
     const kr = sakin ? 0 : yaz ? [0, 1, 0, 1, 1, 0, 2, 2, 0, 1, 0, 0, 1, 2][Math.floor(k * .6) % 14] : (Math.floor(k / 16) % 2 ? 3 : 0);
     const son = this.trail[this.trail.length - 1] || [0, 0], ses = Math.max(son[0], son[1]);
