@@ -30,10 +30,15 @@ from zabit.recorders import (
 )
 from zabit import datastore
 from zabit.retention import cleanup_old_recordings, discard_empty_side_files
-from zabit.summarizer import summarize_with_fallback
+from zabit.meeting_types import NONE, build_type_prompt, clean_types, load_catalog, log_label, parse_type_answer
+from zabit.summarizer import ask_llm, summarize_with_fallback
 from zabit.transcribers import create_transcriber, format_transcript, transcribe_audio
 from zabit.transcribers.worker import transcribe_in_worker
-from zabit.vault_writer import WriteReport, list_vault_projects, write_to_vault
+from zabit.vault_writer import WriteReport, list_vault_projects, write_meeting_folder, write_to_vault
+
+# Two meetings may now reach the vault at the same moment (one was waiting for
+# its type); they share the task queue file.
+_VAULT_LOCK = threading.Lock()
 
 
 def open_document(path: Path) -> bool:
@@ -79,6 +84,14 @@ class _Job:
     done: threading.Event = field(default_factory=threading.Event)
     stage: str = ""
     title: str = ""
+    # Set once the transcription is over, whatever came of it. With meeting
+    # types on, the next job waits for this and not for `done`: a job may then
+    # wait for a person to say what kind of meeting it was, and the next
+    # meeting must not sit untranscribed behind that question.
+    heavy_done: threading.Event = field(default_factory=threading.Event)
+    types: list[str] = field(default_factory=list)
+    chosen: threading.Event = field(default_factory=threading.Event)
+    suggestion: dict | None = None
 
 
 class PipelineController:
@@ -93,13 +106,26 @@ class PipelineController:
         transcribe_fn: Callable[[ResolvedWhisper, Path, str, str], list[Segment]] | None = None,
         summarize_fn: Callable[[str, MeetingMetadata, list[str]], SummaryResult] | None = None,
         on_state_change: Callable[[PipelineState], None] | None = None,
+        summarize_typed_fn: Callable[[str, MeetingMetadata, list[str], str], SummaryResult] | None = None,
+        suggest_type_fn: Callable[[str, MeetingMetadata], dict | None] | None = None,
     ) -> None:
         self.cfg = cfg
         self.notifier: Notifier = notifier or DesktopNotifier()
         self._recorder_factory = recorder_factory or (lambda c: create_recorder(c.recorder))
         self._transcribe_fn = transcribe_fn or self._default_transcribe
         self._summarize_fn = summarize_fn or self._default_summarize
+        # A summariser handed in without a typed one writes every type itself.
+        self._summarize_typed_fn = summarize_typed_fn or (
+            (lambda t, m, p, _kind: summarize_fn(t, m, p)) if summarize_fn else self._default_summarize_typed
+        )
+        self._suggest_type_fn = suggest_type_fn or self._default_suggest_type
         self._on_state_change = on_state_change
+        # Called when a person has to answer (which kind of meeting was this):
+        # whoever owns a window brings it forward.
+        self.on_attention: Callable[[], None] | None = None
+        # The person's own kinds and rewritten templates live beside the recordings.
+        load_catalog(self.cfg.resolve_data_dir())
+        self._active_types: list[str] = []
 
         self._lock = threading.Lock()
         self._state = PipelineState.IDLE
@@ -398,14 +424,171 @@ class PipelineController:
 
     def _add_job(self, audio_path: Path | None, stage: str, title: str = "") -> _Job:
         """Queue a job behind the ones already running. Call with the lock held."""
+        last = self._jobs[-1] if self._jobs else None
         job = _Job(
             audio_path=audio_path,
-            previous=self._jobs[-1].done if self._jobs else None,
+            previous=(last.heavy_done if self._typed else last.done) if last else None,
             stage=stage,
             title=title,
         )
         self._jobs.append(job)
         return job
+
+    @property
+    def _typed(self) -> bool:
+        """Meeting types are asked for and each meeting gets a folder."""
+        return bool(self.cfg.general.ask_meeting_type) and not self.cfg.is_offline
+
+    # --- meeting types ---------------------------------------------------------
+
+    @property
+    def recording_types(self) -> list[str]:
+        with self._lock:
+            return list(self._active_types)
+
+    @property
+    def type_questions(self) -> list[dict]:
+        """Recordings on their way to a note whose type nobody has chosen yet.
+
+        `asking` is true once the transcript is ready and only the answer is
+        missing; before that the choice is welcome but nothing waits for it.
+        """
+        if not self._typed:
+            return []
+        with self._lock:
+            return [
+                {
+                    "recording": j.audio_path.name if j.audio_path else "",
+                    "title": j.title,
+                    "asking": j.stage == "asking",
+                    "suggestion": dict(j.suggestion) if j.suggestion else None,
+                }
+                for j in self._jobs
+                if not j.chosen.is_set() and j.stage in ("transcribing", "asking") and j.audio_path
+            ]
+
+    @property
+    def type_choices(self) -> list[dict]:
+        """Recordings whose type is chosen but whose note is not written yet: the choice can still change."""
+        if not self._typed:
+            return []
+        with self._lock:
+            return [
+                {"recording": j.audio_path.name, "title": j.title, "types": list(j.types), "stage": j.stage}
+                for j in self._jobs
+                if j.chosen.is_set() and j.stage in ("transcribing", "summarizing") and j.audio_path
+            ]
+
+    @property
+    def awaiting_type(self) -> bool:
+        """A finished transcript is waiting for someone to say what the meeting was."""
+        with self._lock:
+            return any(j.stage == "asking" and not j.chosen.is_set() for j in self._jobs)
+
+    def set_meeting_types(self, types: list[str], recording: str | None = None) -> bool:
+        """Choose the type(s) of the running recording, or of one being processed.
+
+        For the running recording the choice can be changed until it stops, and
+        an empty one takes it back. For a recording being processed it can be
+        changed until its note is being written: a summary already made for a
+        kind that is still wanted is kept, one no longer wanted is thrown away.
+        """
+        types = clean_types(types)
+        with self._lock:
+            live = self._active_recording_path.name if self._active_recording_path else None
+            if self._state == PipelineState.RECORDING and recording in (None, "", live):
+                self._active_types = types
+                return True
+            if not types:
+                return False
+            for job in self._jobs:
+                if job.audio_path and job.audio_path.name == recording:
+                    if job.chosen.is_set() and job.stage not in ("transcribing", "summarizing"):
+                        return False
+                    job.types = types
+                    job.chosen.set()
+                    return True
+        return False
+
+    def _default_summarize_typed(
+        self,
+        transcript: str,
+        metadata: MeetingMetadata,
+        known_projects: list[str],
+        meeting_type: str,
+    ) -> SummaryResult:
+        return summarize_with_fallback(
+            transcript,
+            metadata,
+            self.cfg.claude,
+            self_name=self.cfg.general.self_name,
+            known_projects=known_projects,
+            language=self.cfg.general.language,
+            avoid_em_dash=self.cfg.vault.avoid_em_dash,
+            offline=self.cfg.is_offline,
+            meeting_type=meeting_type,
+        )
+
+    def _default_suggest_type(self, transcript: str, metadata: MeetingMetadata) -> dict | None:
+        prompt = build_type_prompt(transcript, metadata.title, language=self.cfg.general.language)
+        return parse_type_answer(ask_llm(prompt, self.cfg.claude, small=True))
+
+    def _settle_types(
+        self, job: _Job, audio_path: Path, metadata: MeetingMetadata, transcript: str
+    ) -> list[str]:
+        """The type(s) to summarise this meeting as; waits for a person when none was chosen."""
+        data_dir = self.cfg.resolve_data_dir()
+        if not job.chosen.is_set():
+            record = datastore.meeting_record(audio_path, data_dir)
+            before = clean_types(record.get("types"))
+            suggestion = record.get("suggestion") if isinstance(record.get("suggestion"), dict) else None
+            if before:  # summarised before: offer what it was then
+                suggestion = {"type": before[0], "types": before, "confidence": 1.0, "source": "previous"}
+            elif suggestion is None:
+                try:
+                    suggestion = self._suggest_type_fn(transcript, metadata)
+                except Exception as exc:  # the question is asked either way
+                    self._log(f"tur onerisi alinamadi: {metadata.title}: {exc}")
+                if suggestion:
+                    suggestion = {**suggestion, "source": "model"}
+            # On disk before the question shows: Zabit may be closed before the
+            # answer comes, and the next start has to ask again instead of
+            # forgetting the meeting.
+            datastore.update_meeting_record(
+                audio_path, data_dir, awaiting_type=True, audio=str(audio_path), suggestion=suggestion
+            )
+            with self._lock:
+                job.suggestion = suggestion
+                if not job.chosen.is_set():
+                    job.stage = "asking"
+            if not job.chosen.is_set():
+                self._log(f"tur soruluyor: {metadata.title} (oneri: {(suggestion or {}).get('type')})")
+                self.notifier.info("Toplantı türü?", f"'{metadata.title}' özetlenmeden önce türünü seç.")
+                if self.on_attention is not None:
+                    try:
+                        self.on_attention()
+                    except Exception:
+                        pass
+            job.chosen.wait()
+        with self._lock:
+            types = list(job.types)
+            suggestion = job.suggestion
+        datastore.update_meeting_record(audio_path, data_dir, awaiting_type=None, types=types)
+        log_label(data_dir, recording=audio_path.name, title=metadata.title, suggestion=suggestion, chosen=types)
+        self._log(f"tur secildi: {metadata.title}: {', '.join(types)}")
+        return types
+
+    def resume_type_questions(self) -> int:
+        """Ask again about recordings whose type was still unanswered when Zabit last closed."""
+        if not self._typed:
+            return 0
+        data_dir = self.cfg.resolve_data_dir()
+        asked = 0
+        for audio_path in datastore.recordings_awaiting_type(data_dir):
+            if datastore.transcript_path(audio_path, data_dir).exists():
+                if self.reprocess_recording(audio_path, background=True, queue=True) is not None:
+                    asked += 1
+        return asked
 
     def _log(self, line: str) -> None:
         datastore.append_log(self.cfg.resolve_data_dir(), line)
@@ -416,6 +599,7 @@ class PipelineController:
             # A recording that started meanwhile owns the state.
             if self._state != PipelineState.RECORDING and not self._jobs:
                 self._set_state(PipelineState.IDLE)
+        job.heavy_done.set()
         job.done.set()
 
     def _default_transcribe(
@@ -512,6 +696,7 @@ class PipelineController:
             self._last_error = None
             self._live_notes = ""
             self._marks = []
+            self._active_types = []
             self._recording_gaps = [] if getattr(rec, "gaps", None) is not None else None
             # Now and not at the end: a daemon that dies mid-meeting must leave
             # the title behind for whoever recovers the audio.
@@ -563,6 +748,10 @@ class PipelineController:
             self._active_metadata = None
             self._recorder_released.clear()
             job = self._add_job(self._active_recording_path, "transcribing", metadata.title)
+            if self._active_types:
+                job.types = list(self._active_types)
+                job.chosen.set()
+            self._active_types = []
             self._active_recording_path = None
             self._set_state(PipelineState.PROCESSING)
 
@@ -619,57 +808,8 @@ class PipelineController:
                 if not transcript.strip():
                     raise RuntimeError("Transkript boş çıktı; ses kaydı konuşma içermiyor olabilir.")
 
-                with self._lock:
-                    job.stage = "summarizing"
-                known_projects = list_vault_projects(self.cfg.vault)
-                summary = self._summarize_fn(transcript, metadata, known_projects)
-
-                with self._lock:
-                    job.stage = "writing"
-                report = write_to_vault(
-                    self.cfg.vault,
-                    metadata,
-                    summary,
-                    transcript,
-                    language=self.cfg.general.language,
-                    do_sync=False if self.cfg.is_offline else None,
-                )
-                datastore.save_meeting(
-                    audio_path, metadata, self.cfg.resolve_data_dir(), note_path=report.note_path
-                )
-                # A dated copy next to the run's other artefacts: the vault is
-                # the note's home, but a note moved, renamed or edited by hand
-                # can no longer be compared against what was produced.
-                datastore.write_summary_copy(
-                    self.cfg.resolve_data_dir(),
-                    title=metadata.title,
-                    markdown=summary.summary_markdown,
-                    note_path=report.note_path,
-                )
-                # Which meeting ended up in which note is the question the log
-                # is asked weeks later, when the note has been renamed or moved.
-                datastore.append_log(
-                    self.cfg.resolve_data_dir(),
-                    f"not yazildi: {metadata.title} -> {report.note_path}",
-                )
-
-                kayitlar = self.cfg.data_subdir(datastore.RECORDINGS)
-                cleanup_old_recordings(kayitlar, self.cfg.recorder.retention_days)
-                # Independent of retention_days: an empty extra-output file is
-                # never worth keeping, not even for a day.
-                discard_empty_side_files(kayitlar, in_use=self.busy_recording_paths)
-
-                with self._lock:
-                    self._last_report = report
-                    self._last_summary_markdown = summary.summary_markdown
-                    self._last_meeting_title = f"{metadata.title} ({metadata.date})"
-                    self._last_error = None
-                via = f" [{summary.provider_used}]" if summary.provider_used else ""
-                self.notifier.info(
-                    "Toplantı Notu Hazır",
-                    f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
-                )
-                self.surface_note(report.note_path)
+                job.heavy_done.set()
+                self._summarize_and_write(job, audio_path, metadata, transcript, redo=False)
             except Exception as exc:
                 self._fail(exc, job.audio_path, metadata.title)
                 self._log(f"isleme hatasi: {metadata.title}: {exc}")
@@ -684,6 +824,122 @@ class PipelineController:
 
         _worker()
         return None
+
+    def _summarize_and_write(
+        self,
+        job: _Job,
+        audio_path: Path,
+        metadata: MeetingMetadata,
+        transcript: str,
+        *,
+        redo: bool,
+    ) -> None:
+        """From a transcript to the note(s) in the vault. `redo`: this recording was summarised before."""
+        data_dir = self.cfg.resolve_data_dir()
+        typed = self._typed
+        types = self._settle_types(job, audio_path, metadata, transcript) if typed else []
+
+        def not_a_meeting() -> None:
+            self._log(f"toplanti degil: {metadata.title}; not yazilmadi")
+            self.notifier.info("Not Yazılmadı", f"'{metadata.title}' toplantı değil olarak işaretlendi.")
+            with self._lock:
+                self._last_error = None
+
+        if types == [NONE]:
+            not_a_meeting()
+            return
+
+        with self._lock:
+            job.stage = "summarizing"
+        known_projects = list_vault_projects(self.cfg.vault)
+        do_sync = False if self.cfg.is_offline else None
+        if typed:
+            # The choice may still change while the summaries are written; the
+            # loop ends only when every kind wanted *now* has its summary, and
+            # that moment closes the choice.
+            made: dict[str, SummaryResult] = {}
+            while True:
+                with self._lock:
+                    wanted = list(job.types)
+                    todo = [kind for kind in wanted if kind not in made and kind != NONE]
+                    if not todo:
+                        job.stage = "writing"
+                        break
+                made[todo[0]] = self._summarize_typed_fn(transcript, metadata, known_projects, todo[0])
+            if wanted != types:
+                datastore.update_meeting_record(audio_path, data_dir, types=wanted)
+                log_label(
+                    data_dir, recording=audio_path.name, title=metadata.title, suggestion=job.suggestion, chosen=wanted
+                )
+                self._log(f"tur degistirildi: {metadata.title}: {', '.join(wanted)}")
+            if wanted == [NONE]:
+                not_a_meeting()
+                return
+            summaries = [(kind, made[kind]) for kind in wanted]
+            summary = summaries[0][1]
+            folder, untouched = datastore.replaceable_folder(audio_path, data_dir) if redo else (None, {})
+            with _VAULT_LOCK:
+                report = write_meeting_folder(
+                    self.cfg.vault,
+                    metadata,
+                    summaries,
+                    transcript,
+                    language=self.cfg.general.language,
+                    do_sync=do_sync,
+                    folder=folder,
+                    untouched=untouched,
+                )
+            datastore.save_meeting(audio_path, metadata, data_dir, note_path=report.note_path)
+            datastore.remember_folder(audio_path, data_dir, report.note_path.parent, report.notes)
+        else:
+            summaries = [("", self._summarize_fn(transcript, metadata, known_projects))]
+            summary = summaries[0][1]
+            with self._lock:
+                job.stage = "writing"
+            with _VAULT_LOCK:
+                report = write_to_vault(
+                    self.cfg.vault,
+                    metadata,
+                    summary,
+                    transcript,
+                    language=self.cfg.general.language,
+                    do_sync=do_sync,
+                    replace=datastore.replaceable_note(audio_path, data_dir) if redo else None,
+                )
+            datastore.save_meeting(audio_path, metadata, data_dir, note_path=report.note_path)
+        # A dated copy next to the run's other artefacts: the vault is the
+        # note's home, but a note moved, renamed or edited by hand can no
+        # longer be compared against what was produced.
+        notes = dict(report.notes)
+        for kind, one in summaries:
+            datastore.write_summary_copy(
+                data_dir,
+                title=f"{metadata.title}-{kind}" if kind else metadata.title,
+                markdown=one.summary_markdown,
+                note_path=notes.get(kind, report.note_path),
+            )
+        # Which meeting ended up in which note is the question the log is
+        # asked weeks later, when the note has been renamed or moved.
+        self._log(f"not yazildi: {metadata.title} -> {report.note_path}")
+
+        if not redo:
+            kayitlar = self.cfg.data_subdir(datastore.RECORDINGS)
+            cleanup_old_recordings(kayitlar, self.cfg.recorder.retention_days)
+            # Independent of retention_days: an empty extra-output file is
+            # never worth keeping, not even for a day.
+            discard_empty_side_files(kayitlar, in_use=self.busy_recording_paths)
+
+        with self._lock:
+            self._last_report = report
+            self._last_summary_markdown = summary.summary_markdown
+            self._last_meeting_title = f"{metadata.title} ({metadata.date})"
+            self._last_error = None
+        via = f" [{summary.provider_used}]" if summary.provider_used else ""
+        self.notifier.info(
+            "Toplantı Notu Hazır",
+            f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
+        )
+        self.surface_note(report.note_path)
 
     def cancel_recording(self, *, background: bool = True) -> threading.Thread | None:
         """Stop the active recording and delete it: no transcript, no note.
@@ -702,6 +958,7 @@ class PipelineController:
             self._marks = []
             self._recording_gaps = None
             self._live_notes = ""
+            self._active_types = []
             self._recorder = None
             self._active_event = None
             self._active_metadata = None
@@ -816,13 +1073,26 @@ class PipelineController:
         *,
         title: str | None = None,
         background: bool = True,
+        types: list[str] | None = None,
+        queue: bool = False,
     ) -> threading.Thread | None:
-        """Re-process an existing recording (reuses cached .transcript.txt when available)."""
+        """Re-process an existing recording (reuses cached .transcript.txt when available).
+
+        `types` summarises it as these kinds without asking. `queue` lets it
+        line up behind work under way instead of being refused.
+        """
         with self._lock:
-            if self._state != PipelineState.IDLE:
+            if self._state != PipelineState.IDLE and not queue:
+                return None
+            if any(j.audio_path == audio_path for j in self._jobs):
                 return None
             job = self._add_job(audio_path, "transcribing", title or "")
-            self._set_state(PipelineState.PROCESSING)
+            chosen = clean_types(types)
+            if chosen:
+                job.types = chosen
+                job.chosen.set()
+            if self._state != PipelineState.RECORDING:
+                self._set_state(PipelineState.PROCESSING)
 
         metadata = datastore.load_meeting(audio_path, self.cfg.resolve_data_dir())
         if title:
@@ -831,6 +1101,8 @@ class PipelineController:
 
         def _worker() -> None:
             try:
+                if job.previous is not None:
+                    job.previous.wait()
                 transcript_cache = datastore.transcript_path(audio_path, self.cfg.resolve_data_dir())
                 if transcript_cache.exists():
                     transcript = transcript_cache.read_text(encoding="utf-8")
@@ -856,49 +1128,8 @@ class PipelineController:
                 if not transcript.strip():
                     raise RuntimeError("Transkript boş çıktı.")
 
-                with self._lock:
-                    job.stage = "summarizing"
-                known_projects = list_vault_projects(self.cfg.vault)
-                summary = self._summarize_fn(transcript, metadata, known_projects)
-                report = write_to_vault(
-                    self.cfg.vault,
-                    metadata,
-                    summary,
-                    transcript,
-                    language=self.cfg.general.language,
-                    do_sync=False if self.cfg.is_offline else None,
-                    replace=datastore.replaceable_note(audio_path, self.cfg.resolve_data_dir()),
-                )
-                datastore.save_meeting(
-                    audio_path, metadata, self.cfg.resolve_data_dir(), note_path=report.note_path
-                )
-                # A dated copy next to the run's other artefacts: the vault is
-                # the note's home, but a note moved, renamed or edited by hand
-                # can no longer be compared against what was produced.
-                datastore.write_summary_copy(
-                    self.cfg.resolve_data_dir(),
-                    title=metadata.title,
-                    markdown=summary.summary_markdown,
-                    note_path=report.note_path,
-                )
-                # Which meeting ended up in which note is the question the log
-                # is asked weeks later, when the note has been renamed or moved.
-                datastore.append_log(
-                    self.cfg.resolve_data_dir(),
-                    f"not yazildi: {metadata.title} -> {report.note_path}",
-                )
-
-                with self._lock:
-                    self._last_report = report
-                    self._last_summary_markdown = summary.summary_markdown
-                    self._last_meeting_title = f"{metadata.title} ({metadata.date})"
-                    self._last_error = None
-                via = f" [{summary.provider_used}]" if summary.provider_used else ""
-                self.notifier.info(
-                    "Toplantı Notu Hazır",
-                    f"{report.note_path.name}{via} (+{report.tasks_added} onay bekleyen görev)",
-                )
-                self.surface_note(report.note_path)
+                job.heavy_done.set()
+                self._summarize_and_write(job, audio_path, metadata, transcript, redo=True)
             except Exception as exc:
                 self._fail(exc, audio_path, metadata.title)
                 self._log(f"isleme hatasi: {metadata.title}: {exc}")

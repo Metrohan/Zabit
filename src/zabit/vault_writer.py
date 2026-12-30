@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from zabit.config import VaultConfig
+from zabit.meeting_types import TYPES
 from zabit.models import ActionItem, MeetingMetadata, SummaryResult
 from zabit import _proc
 
@@ -40,6 +41,8 @@ class WriteReport:
     tasks_added: int
     synced: bool
     sync_message: str
+    # Every note written for the meeting, by type; empty for a single-note meeting.
+    notes: tuple[tuple[str, Path], ...] = ()
 
 
 def slugify(text: str, max_len: int = 60) -> str:
@@ -317,4 +320,189 @@ def write_to_vault(
         tasks_added=len(tasks),
         synced=synced,
         sync_message=sync_msg,
+    )
+
+
+# --- one folder per meeting ----------------------------------------------------
+
+
+def _unique_dir(parent: Path, stem: str) -> Path:
+    candidate = parent / stem
+    idx = 2
+    while candidate.exists():
+        candidate = parent / f"{stem}-{idx}"
+        idx += 1
+    return candidate
+
+
+def transcript_note_name(language: str) -> str:
+    return "transkript" if language.lower().startswith("tr") else "transcript"
+
+
+def render_transcript_note(metadata: MeetingMetadata, transcript: str, *, project: str, language: str) -> str:
+    today = date.today().isoformat()
+    is_tr = language.lower().startswith("tr")
+    lines = [
+        "---",
+        f"title: {metadata.title} ({'transkript' if is_tr else 'transcript'})",
+        f"date: {metadata.date}",
+        f"created: {today}",
+        f"modified: {today}",
+        "status: active",
+        f"project: {project}",
+        "type: transcript",
+        f"tags: {'[toplanti, transkript]' if is_tr else '[meeting, transcript]'}",
+        "---",
+        "",
+        f"# {metadata.title} ({metadata.date})",
+        "",
+        "```text",
+        transcript.strip(),
+        "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def render_typed_note(
+    metadata: MeetingMetadata,
+    summary: SummaryResult,
+    *,
+    meeting_type: str,
+    type_source: str,
+    project: str,
+    transcript_link: str,
+    language: str,
+    created: str | None = None,
+) -> str:
+    """One summary of a meeting, in the shape of one type; the transcript is linked, not repeated."""
+    today = date.today().isoformat()
+    is_tr = language.lower().startswith("tr")
+    attendees_yaml = ", ".join(metadata.attendees) if metadata.attendees else ""
+    kind = TYPES[meeting_type].name(language)
+    lines = [
+        "---",
+        f"title: {metadata.title} ({kind})",
+        f"date: {metadata.date}",
+        f"created: {created or today}",
+        f"modified: {today}",
+        "status: active",
+        f"project: {project}",
+        f"attendees: [{attendees_yaml}]",
+        f"summarizer: {summary.provider_used or 'claude'}",
+        "type: meeting",
+        f"meeting_type: {meeting_type}",
+        f"meeting_type_source: {type_source}",
+        f"tags: {'[toplanti]' if is_tr else '[meeting]'}",
+        "---",
+        "",
+        f"# {metadata.title} ({metadata.date})",
+        "",
+        f"*{kind}* · [[{transcript_link}|{'Ham transkript' if is_tr else 'Raw transcript'}]]",
+        "",
+        summary.summary_markdown.strip(),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_meeting_folder(
+    vault_cfg: VaultConfig,
+    metadata: MeetingMetadata,
+    summaries: list[tuple[str, SummaryResult]],
+    transcript: str,
+    *,
+    type_source: str = "user",
+    do_sync: bool | None = None,
+    language: str = "en",
+    folder: Path | None = None,
+    untouched: dict[str, Path] | None = None,
+) -> WriteReport:
+    """Write a meeting as a folder: the transcript once, and one note per type.
+
+    `summaries` is [(type key, summary)], in the order the person chose them;
+    the first one decides the project and supplies the tasks, so asking for a
+    second shape does not queue every task twice.
+
+    `folder` is the folder of an earlier run over the same recording, and
+    `untouched` the notes in it that nobody has edited since: those are written
+    over. A note that was edited by hand is kept, and the new one goes beside it.
+    """
+    if not summaries:
+        raise ValueError("write_meeting_folder: at least one summary is needed")
+    first = summaries[0][1]
+    known_projects = set(list_vault_projects(vault_cfg))
+    if folder is not None:
+        parent = folder.parent
+        project = "inbox" if parent == vault_cfg.path / vault_cfg.inbox_dir else parent.parent.name
+    elif first.project in known_projects:
+        project = first.project
+        parent = vault_cfg.path / vault_cfg.projects_dir / project / (vault_cfg.meetings_subdir.strip() or "Meetings")
+    else:
+        project = "inbox"
+        parent = vault_cfg.path / vault_cfg.inbox_dir
+    if folder is None:
+        parent.mkdir(parents=True, exist_ok=True)
+        folder = _unique_dir(parent, f"{metadata.date}-{slugify(metadata.title)}")
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def clean(text: str) -> str:
+        return enforce_no_em_dash(text) if vault_cfg.avoid_em_dash else text
+
+    transcript_path = folder / f"{transcript_note_name(language)}.md"
+    if not transcript_path.exists():
+        transcript_path.write_text(
+            clean(render_transcript_note(metadata, transcript, project=project, language=language)), encoding="utf-8"
+        )
+    # The folder is part of the link: every meeting has a note called "egitim".
+    transcript_link = f"{folder.name}/{transcript_path.stem}"
+
+    untouched = untouched or {}
+    written: list[tuple[str, Path]] = []
+    for key, summary in summaries:
+        stem = TYPES[key].file_stem(language)
+        target = folder / f"{stem}.md"
+        if target.exists() and untouched.get(key) != target:
+            target = _unique_path(folder, stem)
+        target.write_text(
+            clean(
+                render_typed_note(
+                    metadata,
+                    summary,
+                    meeting_type=key,
+                    type_source=type_source,
+                    project=project,
+                    transcript_link=transcript_link,
+                    language=language,
+                    created=_created_of(target),
+                )
+            ),
+            encoding="utf-8",
+        )
+        written.append((key, target))
+
+    first_note = written[0][1]
+    tasks = first.my_tasks
+    queue = vault_cfg.path / vault_cfg.approval_queue
+    if queue.exists() and f"[[{folder.name}/" in queue.read_text(encoding="utf-8"):
+        tasks = []  # this meeting's tasks are already waiting there
+    queue_path = append_approval_queue(
+        vault_cfg,
+        tasks,
+        meeting_title=metadata.title,
+        meeting_date=metadata.date,
+        project=project,
+        note_stem=f"{folder.name}/{first_note.stem}",
+        language=language,
+    )
+
+    should_sync = vault_cfg.auto_sync if do_sync is None else do_sync
+    synced, sync_msg = run_beyin_sync(vault_cfg.path) if should_sync else (False, "auto_sync kapalı.")
+    return WriteReport(
+        note_path=first_note,
+        queue_path=queue_path,
+        tasks_added=len(tasks),
+        synced=synced,
+        sync_message=sync_msg,
+        notes=tuple(written),
     )

@@ -339,6 +339,7 @@ class MeetingDaemon:
                 port=ui_port,
                 daemon=self,
             )
+            self._web_ui.open_viewer = lambda: self.open_panel_window(ui_port)
             panel_url = self._web_ui.start()
             self._say(f"Kontrol paneli: {panel_url}")
 

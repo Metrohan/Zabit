@@ -89,6 +89,10 @@ class GeneralConfig:
     # it, so it is a choice and not the default.
     data_dir: str = ""
     offline: bool = False  # no-LLM draft only, zero outbound network calls
+    # Ask what kind of meeting it was before summarising, summarise with that
+    # kind's own sections, and keep each meeting in a folder of its own (see
+    # meeting_types). Off: one note per meeting in the original shape.
+    ask_meeting_type: bool = False
 
 
 @dataclass(slots=True)
@@ -281,6 +285,7 @@ class AppConfig:
                 "surface_when_ready": self.general.surface_when_ready,
                 "data_dir": self.general.data_dir,
                 "offline": self.general.offline,
+                "ask_meeting_type": self.general.ask_meeting_type,
             },
             "vault": {
                 "path": str(self.vault.path),
@@ -357,6 +362,7 @@ def load_config(path: Path | None = None) -> AppConfig:
             surface_when_ready=str(gen_raw.get("surface_when_ready", "note")),
             data_dir=str(gen_raw.get("data_dir", "")),
             offline=bool(gen_raw.get("offline", False)),
+            ask_meeting_type=bool(gen_raw.get("ask_meeting_type", False)),
         ),
         vault=VaultConfig(
             path=Path(vault_raw.get("path", str(Path.home() / "Documents" / "Notes"))).expanduser(),
