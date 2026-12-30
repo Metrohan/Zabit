@@ -270,7 +270,8 @@ rect(-60, 512, -56, 580, OUT)
 
 # yatak
 def bed_top(x):
-    return 545 + 0.10 * x + 6 * math.sin(x / 37.0)
+    # cekirdekteki yatagin ust kenari olculdu: x=0'da 544, her pikselde 0.165 asagi
+    return 544 + 0.165 * x
 
 # baslik (sol dipte)
 rect(-480, 392, -436, 864, (26, 18, 22))
@@ -342,6 +343,46 @@ def smear(side):
 
 smear(-1)
 
+# Yatagin devami cekirdekteki battaniyenin kendi dokusundan kurulur: duz gurultu
+# onun yaninda yama gibi duruyordu. Doku "yatak koordinatinda" tasinir (ust kenardan
+# derinlik korunur), boylece kivrimlar ust kenara paralel kalir. Ayna degil kaydirma:
+# aynalanan kivrimlar dikiste V cizer.
+BP, BB, BF = 200, 30, 30          # doku periyodu, kaynak baslangici, gecis genisligi
+def src_top(u):
+    return 544 + 0.165 * u
+def blanket(u, v):
+    """Cekirdekte, ust kenardan v piksel asagidaki battaniye rengi."""
+    lim = 331 - 0.53 * u          # altinda battaniye biter, karyola ve zemin baslar
+    if v > lim:
+        r = lim / 2.0
+        m = (v - lim) % (2 * r)
+        v = lim - m if m < r else lim - (2 * r - m)
+    y = int(src_top(u) + v)
+    return cp[int(u), max(0, min(863, y))]
+def mix(a, b, w):
+    return tuple(int(a[k] + (b[k] - a[k]) * w) for k in range(3))
+PILLOW = (int(PCX - 100), int(PCY - 34), int(PCX + 100), int(PCY + 46))
+saved = {}
+for x in range(PILLOW[0], PILLOW[2] + 1):
+    for y in range(PILLOW[1], PILLOW[3] + 1):
+        saved[(x, y)] = bp[x + 480, y]
+for x in range(-436, 0):
+    e = -x                         # dikisten uzaklik
+    t = (-e) % BP
+    for y in range(max(0, int(bed_top(x))), 864):
+        v = y - bed_top(x)
+        c = blanket(BB + t, v)
+        if t >= BP - BF:           # periyot sonu bir sonrakinin basina erir
+            c = mix(c, blanket(t - (BP - BF), v), (t - (BP - BF)) / float(BF))
+        if e <= BF:                # dikisin dibinde cekirdegin ilk sutunlarina erir
+            c = mix(blanket(e, v), c, e / float(BF))
+        k = 1.0 - 0.30 * min(1.0, e / 436.0)
+        bp[x + 480, y] = (int(c[0] * k), int(c[1] * k), int(c[2] * k))
+for (x, y), c in saved.items():
+    inside = 6 <= x - PILLOW[0] <= PILLOW[2] - PILLOW[0] - 6 or 6 <= y - PILLOW[1] <= PILLOW[3] - PILLOW[1] - 6
+    if inside:
+        bp[x + 480, y] = c
+
 # sagda yalniz raf satirlari tasinir; nesneler asagida cekirdegin kendi pikselinden kurulur
 def put(x, y, c):
     bp[x + 480, y] = c
@@ -349,14 +390,69 @@ def put(x, y, c):
 def brown(c):
     return c[0] > c[2] + 8 and c[0] > 30
 
-# sandik: kendi sol ucunun ters cevrilmisi sag ucu olur
-CL0, CL1 = 1346, 1412
-for y in range(724, 864):
-    for i in range(CL1 - CL0):
-        c = cp[CL1 - 1 - i, y]
-        if y < 762 and not (c[2] >= c[0] and sum(c) < 150):
-            continue
-        put(1536 + i, y, tuple(int(v * 0.82) for v in c))
+# sandik: cekirdekte yakin kosesi tam kenarda kesiliyor. Devami aynalanmaz (ayna kapagi
+# ve yan yuzu perspektifin tersine cevirir). Olculer cekirdekten: kapagin on kenari 0.153
+# egimle saga iner, arka kenari dikiste y=729'dadir ve hafifce iner; yan yuz yakin koseden
+# arka koseye cikar. Her sey 2 piksellik izgarada cizilir, cekirdegin dokusu gibi.
+CX0, CY0 = 1540, 771              # yakin ust kose
+CX1, CY1 = 1588, 738              # arka sag kose
+CSL = (CY1 - CY0) / float(CX1 - CX0)
+CSRC = 1470                       # on yuzun duz bir sutunu: govde dokusu buradan
+def q2(v):
+    return int(v) // 2 * 2
+def c_back(x):                    # kapagin arka kenari; koseye yaklasirken pah kirar
+    y = 729 + 0.07 * (x - 1535)
+    return y if x < CX1 - 10 else y + (x - (CX1 - 10)) * 0.6
+def c_edge(x):                    # kapagin one/yana bakan kenari
+    return CY0 + 0.153 * (x - CX0) if x < CX0 else CY0 + CSL * (x - CX0)
+def c_bottom(x):                  # yan yuzun alt kenari (yakin kose ekranin altinda)
+    return 867 + CSL * (x - CX0)
+SRC_EDGE = int(CY0 + 0.153 * (CSRC - CX0))
+for x in range(1536, CX1 + 2):
+    xq = q2(x)
+    back, edge, bottom = q2(c_back(xq)), q2(c_edge(xq)), q2(c_bottom(xq))
+    side = xq >= CX0
+    for y in range(back - 2, min(864, bottom)):
+        yq = q2(y)
+        d = edge - yq                                       # kapak kenarindan yukari uzaklik
+        if yq < back:
+            c = (2, 3, 8)                                   # arka kenarin cizgisi
+        elif yq < edge:
+            # kapak: disinda acik bir cerceve seridi, icinde koyu bir cizgi, ortasi duz degil
+            if side and d <= 6:
+                c = (30, 36, 64)                            # yana bakan kenar pahi (isik alan)
+            elif side and d <= 8:
+                c = (5, 7, 16)
+            elif yq - back <= 4:
+                c = (22, 27, 49)                            # arka cerceve seridi
+            elif yq - back <= 6:
+                c = (6, 8, 18)
+            else:
+                n = ((xq * 7 + yq * 13) // 2) % 23
+                c = (11, 14, 27) if n == 0 else ((17, 22, 40) if n in (5, 6) else (14, 18, 33))
+        elif yq < edge + 4:
+            c = (48, 54, 92) if side else (62, 68, 112)     # kapak kenarinin isigi
+        else:
+            c = cp[CSRC, min(863, y - edge + SRC_EDGE)]
+            if side:
+                c = tuple(int(v * 0.72) for v in c)
+        put(x, y, c)
+# yakin kose kayisi ve arka kose: koyu cizgi, acik kayis, koyu cizgi
+for x0, w in ((1536, 10), (CX1 - 4, 6)):
+    for i in range(w):
+        x = x0 + i
+        edge, bottom = q2(c_edge(q2(x))), q2(c_bottom(q2(x)))
+        for y in range(edge, min(864, bottom)):
+            dark = i < 2 or i >= w - 2
+            c = (3, 4, 10) if dark else ((34, 38, 68) if x0 == 1536 else (24, 28, 50))
+            if not dark and (y - edge < 12 or (bottom - y < 14 and bottom <= 864)):
+                c = (70, 78, 128) if x0 == 1536 else (48, 54, 92)   # kose koruyucusu
+            put(x, y, c)
+# yere dusen golge
+for x in range(CX0, CX1 + 2):
+    b0 = q2(c_bottom(q2(x)))
+    for y in range(b0, min(864, b0 + 6)):
+        put(x, y, (4, 4, 9))
 
 # gitar: simetrik bir nesne, sol yarisi kendi ekseninde sag yarisina yansir
 def axis(y):
