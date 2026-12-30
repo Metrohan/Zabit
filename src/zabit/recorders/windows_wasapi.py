@@ -281,6 +281,8 @@ class WindowsWASAPIRecorder:
         return self._writer_thread is not None and self._writer_thread.is_alive()
 
     READER_LATE_SECONDS = 0.25
+    AHEAD_CHUNKS = 2
+    """The other side may wait this many chunks for the microphone, no more."""
     """A reader polls every 10 ms; this long between two polls means it was not run."""
 
     def _read_chunk(self, stream: Any, frames: int, label: str = "") -> bytes | None:
@@ -579,7 +581,19 @@ class WindowsWASAPIRecorder:
                         if draining and stopped is None:
                             stopped = time.monotonic()
                         try:
-                            left = mic_q.get(timeout=0.15)
+                            # The microphone used to set the pace: one chunk of
+                            # it, one of the other side. Measured on 30 Dec, this
+                            # laptop's microphone hands over 96 to 99 percent of
+                            # real time, so the other side piled up behind it,
+                            # sat six seconds late in the file and then lost a
+                            # tenth of a second every few seconds for the rest
+                            # of a 50 minute meeting. When the other side is
+                            # ahead, it is written now and the microphone gets
+                            # silence for what it has not delivered.
+                            if main_q.qsize() > self.AHEAD_CHUNKS:
+                                left = mic_q.get_nowait()
+                            else:
+                                left = mic_q.get(timeout=0.15)
                         except queue.Empty:
                             left = None
                         try:
