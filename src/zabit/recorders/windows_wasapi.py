@@ -233,6 +233,7 @@ class WindowsWASAPIRecorder:
         self.loopback_formats: dict[str, str] = {}
         self.side_files: dict[str, Path] = {}
         self.mic_fallback: str | None = None
+        self.loopback_fallback: str | None = None
         # Filled by stop() (and by tests) to freeze the final numbers. While
         # these are empty the properties below report the live boxes, so the
         # panel can answer "is my microphone coming through?" during a recording
@@ -464,7 +465,20 @@ class WindowsWASAPIRecorder:
             else:
                 default_mic = picked
 
-        loopback_devs = _resolve_loopbacks(pa, default_speakers, self.loopback_hint)
+        # A pinned output that is not there right now is almost always a headset
+        # left in its case, not a typo, and refusing to record costs the whole
+        # meeting. Without a hint every output is captured, so falling back loses
+        # nothing; the fallback is said out loud in the panel and in the note.
+        self.loopback_fallback = None
+        loopback_hint = self.loopback_hint
+        if loopback_hint and _pick_device(pa, loopback_hint, loopback_only=True) is None:
+            self.loopback_fallback = (
+                f"monitor_device olarak {loopback_hint!r} verildi ama o cikis su an yok; "
+                f"varsayilan cikisa dusuldu: {str(default_speakers['name'])}. "
+                f"Mevcut cikislar: {', '.join(_loopback_names(pa)) or '(hic yok)'}"
+            )
+            loopback_hint = None
+        loopback_devs = _resolve_loopbacks(pa, default_speakers, loopback_hint)
 
         self.selected_mic = str(default_mic["name"])
 

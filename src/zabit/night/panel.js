@@ -109,7 +109,7 @@
         if (kayit) {
           yeni.isaretler = n.marks.map((m) => ({ id: m.id, t: m.at, ad: this.yazilan[m.id] ?? m.label }));
           yeni.bosluk = (n.gaps || []).filter((b) => b.side !== "mic").map((b) => [b.at, b.seconds]);
-        } else { yeni.kesikBas = null; yeni.zayif = false; yeni.zayifKapali = false; yeni.sisKapali = false; yeni.iptalSor = false; }
+        } else { yeni.kesikBas = null; yeni.zayif = false; yeni.zayifKapali = false; yeni.sisKapali = false; yeni.yedek = null; yeni.yedekKapali = false; yeni.iptalSor = false; }
       }
       if (s.kf === null) yeni.f = formOf(st); else yeni.f = { ...s.f, cevrimdisi: st.privacy.offline };
       if (once && s.kuyruk !== null && !isler && !n.error) this.haber("Önceki toplantının notu kasada");
@@ -129,7 +129,7 @@
         if (c.recording !== ad) { this.izAd = c.recording; this.trail = []; if (ad) return; }
         this.trail = this.trail.slice(0, c.trace_from).concat(c.trace);
         const m = c.meters.mic, sis = c.meters.system;
-        this.setState({ live: c, sn: c.elapsed, kesikBas: c.problem ? c.problem.since : null, zayif: !!m && c.elapsed > 20 && (m.weak || m.silent), sisYok: !!sis && c.elapsed > 60 && sis.silent });
+        this.setState({ live: c, sn: c.elapsed, kesikBas: c.problem ? c.problem.since : null, zayif: !!m && c.elapsed > 20 && (m.weak || m.silent), sisYok: !!sis && c.elapsed > 60 && sis.silent, yedek: c.output_fallback || null });
       } catch (e) { /* the status loop reports a lost connection */ }
     }
     async kayitAl(elle) { try { this.setState({ kayitlar: (await ask("/api/night/recordings")).recordings, yenile: null }); if (elle) this.haber("Kayıt listesi yenilendi"); } catch (e) { if (elle) this.haber(e.message); } }
@@ -262,6 +262,7 @@
         ...(s.koptu ? [{ ad: c("Zabıt yanıt vermiyor. Kapanmış olabilir; açılınca bu sayfa kendiliğinden bağlanır."), stil: serit("#ff6b6b", "#22060c"), dugmeler: [] }] : []),
         ...(kesik ? [{ ad: (en ? `A sound source has been lost for ${sayi} seconds: ` : `Ses kaynağı ${sayi} saniyedir kayıp: `) + (s.live?.problem?.text || ""), stil: serit("#ff6b6b", "#22060c"), dugmeler: [dg("Ses kaynağına bak", ac("ses"))] }] : []),
         ...(kayitta && s.zayif && !s.zayifKapali ? [{ ad: c("Mikrofonun çok zayıf geliyor. Yaklaş ya da başka bir mikrofon seç."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses")), dg("Kapat", () => set({ zayifKapali: true }))] }] : []),
+        ...(kayitta && s.yedek && !s.yedekKapali ? [{ ad: c("Seçili ses kaynağı şu an bağlı değil:") + " " + s.yedek.wanted + ". " + c("Onun yerine kaydedilen:") + " " + (s.yedek.used || c("varsayılan çıkış")), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses")), dg("Kapat", () => set({ yedekKapali: true }))] }] : []),
         ...(kayitta && s.sisYok && !s.sisKapali ? [{ ad: c("Karşı taraftan henüz hiç ses gelmedi. Konuşan varsa ses kaynağını kontrol et."), stil: serit("#ffc04d", "#241703"), dugmeler: [dg("Seviyelere bak", ac("ses")), dg("Kapat", () => set({ sisKapali: true }))] }] : []),
         ...sorunlar.map((u) => ({ ad: u.ad, stil: serit("#ff9d8a", "#22060c"), dugmeler: [dg("Ayrıntıya bak", ac("sorun")), u.dugmeler[0]].filter(Boolean) })),
       ];

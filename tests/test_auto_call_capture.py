@@ -249,6 +249,44 @@ def test_describe_channel_levels_names_a_silent_mic_fallback():
     assert "Sessiz kalan kanal" not in text
 
 
+def test_describe_channel_levels_names_a_missing_pinned_output():
+    """A headset left in its case must not cost the meeting, and must not pass unsaid."""
+    from zabit.recorders.base import describe_channel_levels
+
+    class _Rec:
+        SILENCE_PEAK = 150
+        channel_peaks = {"mic": 9000, "system": 12000}
+        loopback_peaks = {"Speakers": 12000}
+        loopback_fallback = (
+            "monitor_device olarak 'AirPods' verildi ama o cikis su an yok; "
+            "varsayilan cikisa dusuldu: Speakers (Realtek)"
+        )
+
+    text = describe_channel_levels(_Rec())
+    assert "[UYARI]" in text
+    assert "Speakers (Realtek)" in text
+
+
+def test_controller_reports_the_output_it_fell_back_to(tmp_path: Path):
+    cfg = _cfg(tmp_path)
+    rec = _FakeRecorder(tmp_path / "r.wav")
+    controller = _controller(tmp_path, _FakeNotifier(), cfg, rec)
+    assert controller.output_fallback is None
+    controller.start_recording()
+    try:
+        assert controller.output_fallback is None, "a recorder that found its device says nothing"
+        rec.loopback_hint = "AirPods"
+        rec.loopback_fallback = "dusuldu"
+        rec.selected_loopback = "Speakers (Realtek) [Loopback]"
+        assert controller.output_fallback == {
+            "wanted": "AirPods",
+            "used": "Speakers (Realtek) [Loopback]",
+        }
+    finally:
+        controller.cancel_recording()
+    assert controller.output_fallback is None
+
+
 def test_call_watch_leaves_a_heartbeat(tmp_path: Path):
     """The watch must be observable from outside: a dead thread looks identical."""
     cfg = _cfg(tmp_path, auto_start_calls=True)
