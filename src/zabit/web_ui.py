@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
+from zabit import controller as controller_module
+from zabit.meeting_types import clean_types, remove_type, save_type
 from zabit.audio_devices import list_audio_devices, measure_audio_level, test_output_device
 from zabit.calendar_watcher import (
     authenticate_google_calendar,
@@ -104,6 +106,8 @@ class WebUIServer:
         self.night = NightPanel(self)
         # Set by `zabit ui` when it owns a window: brings a hidden one back.
         self.show_window: Callable[[], bool] | None = None
+        # Opens a window for a Zabit that has none of its own (the daemon).
+        self.open_viewer: Callable[[], None] | None = None
 
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -131,6 +135,14 @@ class WebUIServer:
         self._hw_cache = report
         self._hw_cache_at = now
         return report
+
+    def request_attention(self) -> None:
+        """Put the panel in front of the person: a question is waiting there."""
+        show = self.show_window
+        if show is not None and show():
+            return
+        if self.open_viewer is not None:
+            self.open_viewer()
 
     def build_status_payload(self) -> dict[str, Any]:
         cfg = self.controller.cfg
@@ -226,6 +238,7 @@ class WebUIServer:
                     "self_name": cfg.general.self_name,
                     "language": cfg.general.language,
                     "offline": cfg.general.offline,
+                    "ask_meeting_type": cfg.general.ask_meeting_type,
                 },
                 "vault": {
                     "path": str(cfg.vault.path),
@@ -309,6 +322,8 @@ class WebUIServer:
             cfg.general.self_name = str(gen["self_name"]).strip()
         if "language" in gen and str(gen["language"]).strip():
             cfg.general.language = str(gen["language"]).strip()
+        if "ask_meeting_type" in gen:
+            cfg.general.ask_meeting_type = bool(gen["ask_meeting_type"])
 
         vault = body.get("vault") or {}
         if "path" in vault and str(vault["path"]).strip():
@@ -648,6 +663,10 @@ class WebUIServer:
                     self._send_json(HTTPStatus.OK, server_ref.night.status())
                     return
 
+                if self.path == "/api/meeting/pending":
+                    self._send_json(HTTPStatus.OK, {"awaiting": server_ref.controller.awaiting_type})
+                    return
+
                 if self.path == "/api/night/recordings":
                     self._send_json(HTTPStatus.OK, {"recordings": server_ref.night.recordings()})
                     return
@@ -710,6 +729,43 @@ class WebUIServer:
                         return
                     if self.path == "/api/recording/stop":
                         server_ref.controller.stop_and_process(background=True)
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/meeting/types":
+                        types = clean_types(body.get("types"))
+                        recording = str(body.get("recording") or "").strip() or None
+                        if not server_ref.controller.set_meeting_types(types, recording):
+                            self._send_json(
+                                HTTPStatus.CONFLICT, {"error": "Bu kayıt için tür seçilemiyor."}
+                            )
+                            return
+                        self._send_json(HTTPStatus.OK, {"ok": True, "types": types})
+                        return
+                    if self.path in ("/api/meeting/catalog", "/api/meeting/catalog/remove"):
+                        data_dir = server_ref.controller.cfg.resolve_data_dir()
+                        key = str(body.get("key") or "").strip()
+                        if self.path.endswith("/remove"):
+                            remove_type(data_dir, key)
+                        else:
+                            key = save_type(
+                                data_dir,
+                                key=key or None,
+                                name=body.get("name"),
+                                about=body.get("about"),
+                                sections=body.get("sections"),
+                            )
+                        self._send_json(HTTPStatus.OK, {"ok": True, "key": key})
+                        return
+                    if self.path == "/api/recordings/open":
+                        # The folder of one recording's notes, or of the last note written.
+                        name = str(body.get("filename") or "").strip()
+                        if name:
+                            folder = server_ref.night.note_folder(server_ref.resolve_recording_path(name))
+                        else:
+                            folder = server_ref.night.last_note_folder()
+                        if folder is None or not controller_module.open_document(folder):
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Açılacak not klasörü bulunamadı."})
+                            return
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
                     if self.path == "/api/recording/cancel":
@@ -784,12 +840,20 @@ class WebUIServer:
                         self._send_json(HTTPStatus.OK, test_output_device(monitor_id, duration=2.0))
                         return
                     if self.path == "/api/recordings/reprocess":
-                        if server_ref.controller.state != PipelineState.IDLE:
+                        # With the kinds named there is nothing to ask, so it may line up
+                        # behind work under way; without them it starts only when idle.
+                        types = clean_types(body.get("types"))
+                        if server_ref.controller.state != PipelineState.IDLE and not types:
                             self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt veya işleme zaten aktif."})
                             return
                         rec_path = server_ref.resolve_recording_path(str(body.get("filename", "")))
                         title = str(body.get("title", "")).strip() or None
-                        server_ref.controller.reprocess_recording(rec_path, title=title, background=True)
+                        started = server_ref.controller.reprocess_recording(
+                            rec_path, title=title, background=True, types=types, queue=bool(types)
+                        )
+                        if started is None:
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Bu kayıt zaten işleniyor."})
+                            return
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Bulunamadı."})
@@ -817,6 +881,8 @@ class WebUIServer:
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
         self.night.start()
+        self.controller.on_attention = self.request_attention
+        self.controller.resume_type_questions()
         try:
             rt = self._runtime_file()
             rt.parent.mkdir(parents=True, exist_ok=True)

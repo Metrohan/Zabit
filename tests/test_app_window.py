@@ -177,3 +177,20 @@ def test_a_note_left_by_a_closed_window_brings_nothing_forward(tmp_path):
     (tmp_path / "window.json").write_text('{"pid": 4, "hwnd": 1}', encoding="utf-8")
     assert app_window.focus_viewer(tmp_path) is False
     assert app_window.focus_viewer(tmp_path / "none") is False
+
+
+def test_the_window_does_not_close_while_a_question_waits(tmp_path, toolkit):
+    waiting = {"on": True}
+    window = toolkit["window"]
+    window.evaluate_js = lambda code: window.calls.append(code)
+    work = {"on": True}
+    done = _run(tmp_path, busy=lambda: work["on"], must_stay=lambda: waiting["on"])
+    assert _wait(lambda: window.events.closing.handlers)
+    assert window.click_close() is False
+    # Not hidden either: the question is on this window.
+    assert _wait(lambda: any("turHatirlat" in c for c in window.calls))
+    assert "hide" not in window.calls and not done.is_set()
+    waiting["on"] = False
+    assert window.click_close() is False and _wait(lambda: "hide" in window.calls)  # work goes on: hidden
+    work["on"] = False
+    assert _wait(done.is_set)

@@ -375,6 +375,7 @@ def _cmd_ui(args: argparse.Namespace) -> int:
             busy=busy,
             on_hidden=hidden,
             register_show=lambda show: setattr(server, "show_window", show),
+            must_stay=lambda: controller.awaiting_type,
         )
         server.stop()
         return 0

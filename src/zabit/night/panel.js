@@ -15,7 +15,7 @@
     obsAdres: ["recorder", "obs_host", same], obsPort: ["recorder", "obs_port", number], obsParola: ["recorder", "obs_password", same],
     yer: ["whisper", "backend", same], model: ["whisper", "profile", same], sessiz: ["whisper", "vad_filter", same], ayir: ["whisper", "dual_channel", same], cihaz: ["whisper", "device", orNull], hesap: ["whisper", "compute_type", orNull],
     apiAdres: ["whisper", "api_base_url", same], apiModel: ["whisper", "api_model", same], apiAnahtar: ["whisper", "api_key_env", same],
-    dil: ["general", "language", same], ad: ["general", "self_name", same],
+    dil: ["general", "language", same], ad: ["general", "self_name", same], tur: ["general", "ask_meeting_type", same],
     kasa: ["vault", "path", same], altKlasor: ["vault", "meetings_subdir", same], esitle: ["vault", "auto_sync", same],
     ozet: ["claude", "provider", same], yedek: ["claude", "fallback_providers", (v) => v.split(",").filter(Boolean)], taslak: ["claude", "save_draft_on_failure", same],
     ollamaModel: ["claude", "ollama_model", same], ozApi: ["claude", "api_base_url", same], ozModel: ["claude", "api_model", same], ozAnahtar: ["claude", "api_key_env", same],
@@ -61,7 +61,7 @@
       this.state = {
         st: null, live: null, koptu: false, mod: "bos", sn: 0, kesikBas: null, adim: 0, kuyruk: null, google: "bekliyor", zayif: false, isaretler: [], bosluk: [],
         sekme: "not", dil, baslik: "", notlar: "", notDurum: "", ara: "", kayitlar: null, yenile: null, aygit: { microphones: [], monitors: [] },
-        bildirim: "", kopya: false, dene: "", mesgul: false, kf: null, f: {},
+        bildirim: "", kopya: false, dene: "", mesgul: false, kf: null, f: {}, tur: {}, ktur: {}, sab: null,
       };
       this.yazilan = {}; // mark id -> label typed here and not yet stored
       this.hata = 0;
@@ -208,6 +208,20 @@
       if (this.state.hop === "cal") return; this.setState({ hop: "cal" });
       try { const r = await ask("/api/audio/test-output", { monitor_id: this.state.f.sis }); this.setState({ hop: r.has_signal ? "var" : "yok" }); } catch (e) { this.setState({ hop: "" }); this.haber(e.message, 6000); }
     }
+    // --- meeting types ----------------------------------------------------------
+    // "Not a meeting" excludes the rest; any other pick takes it back out.
+    turDegis(liste, k) { return k === "none" ? (liste.includes(k) ? [] : [k]) : liste.includes(k) ? liste.filter((x) => x !== k) : [...liste.filter((x) => x !== "none"), k]; }
+    async turCanli(k) { try { await ask("/api/meeting/types", { types: this.turDegis(this.state.st.night.types.recording, k) }); } catch (e) { this.haber(e.message); } this.durumAl(); }
+    turOnayla(kayit, turler) { return this.yap(async () => { await ask("/api/meeting/types", { recording: kayit, types: turler }); this.setState((s) => { const tur = { ...s.tur }; delete tur[kayit]; return { tur }; }); }, "Tür seçildi, özet yazılıyor"); }
+    notAc(dosya) { return this.yap(() => ask("/api/recordings/open", { filename: dosya })); }
+    turleOzetle(dosya, turler) { return this.yap(async () => { await ask("/api/recordings/reprocess", { filename: dosya, types: turler }); this.setState((s) => { const ktur = { ...s.ktur }; delete ktur[dosya]; return { ktur, yenile: dosya }; }); }, turler.length ? "Sıraya alındı, bu türlerle özetlenecek" : "Yeniden özetleniyor"); }
+    // --- the person's own kinds and templates ------------------------------------
+    sabAc(k) { this.setState({ sab: k ? { key: k.key, name: k.name, about: k.about, sections: k.sections.map((b) => [...b]), custom: k.custom, changed: k.changed } : { key: "", name: "", about: "", sections: [["", ""]], custom: true, changed: false } }); }
+    sabYaz(alan, v) { this.setState((s) => ({ sab: { ...s.sab, [alan]: v } })); }
+    sabBolum(i, j, v) { this.setState((s) => ({ sab: { ...s.sab, sections: s.sab.sections.map((b, n) => (n === i ? (j ? [b[0], v] : [v, b[1]]) : b)) } })); }
+    sabKaydet() { const b = this.state.sab; return this.yap(async () => { await ask("/api/meeting/catalog", { key: b.key, name: b.name, about: b.about, sections: b.sections.filter((x) => x[0].trim()) }); this.setState({ sab: null }); }, "Tür kaydedildi"); }
+    sabSil() { const b = this.state.sab; return this.yap(async () => { await ask("/api/meeting/catalog/remove", { key: b.key }); this.setState({ sab: null }); }, b.custom ? "Tür silindi" : "Tür ilk hâline döndü"); }
+    turHatirlat() { this.haber("Önce toplantının türünü seç. Seçmeden özet yazılmaz, pencere de kapanmaz.", 7000); }
     kopyala() { navigator.clipboard.writeText(this.state.st.last_share_text).then(() => { this.setState({ kopya: true }); clearTimeout(this.t4); this.t4 = setTimeout(() => this.setState({ kopya: false }), 2500); }).catch(() => this.haber("Kopyalanamadı")); }
 
     // --- what the scene asks ---------------------------------------------------
@@ -240,7 +254,7 @@
       const kutu = (l) => { const x = l.map((q) => q[0]), yy = l.map((q) => q[1]), a = Math.min(...x), b = Math.min(...yy); return [a, b, Math.max(...x) - a, Math.max(...yy) - b]; }, yz = (v) => +v.toFixed(3) + "%";
       const yer = (ad) => { const p = this.alan[ad], [x, yy, w, h] = kutu(p.flat()), nk = p.flatMap((q) => [...q, q[0]]).concat(p.length > 1 ? [p[0][0]] : []); return { left: yz(x / 15.36), top: yz(yy / 8.64), width: yz(w / 15.36), height: yz(h / 8.64), clipPath: "polygon(" + nk.map(([a, b]) => yz(((a - x) / w) * 100) + " " + yz(((b - yy) / h) * 100)).join(",") + ")" }; };
       const et = (ad) => { const [x, yy, w, h] = kutu(ad === "not" ? this.alan[ad].flat() : this.alan[ad][0]); return { left: yz(Math.min(x + w / 2, 1440) / 15.36), top: yz((h < 170 ? yy + h + 26 : yy + h / 2) / 8.64) }; };
-      if (this.esyaDil !== s.dil) { this.esyaDil = s.dil; this.esya = [["Geçmiş kayıtlar", "kayit"], ["Takvim", "takvim"], ["Google bağlantısı", "google", "takvim"], ["Ses kaynağı", "ses"], ["Ses seviyeleri", "seviye", "ses"], ["Notlar", "not"], ["Yazıya dökme", "yazi"], ["Kasa ve özet", "kasa"], ["Ayarları kaydet", "disket", () => this.kaydet()], ["Verin nereye gidiyor?", "gizli"], ["Sorunlar", "sorun"], ["English", "dil", () => this.dilSec(this.state.dil === "en" ? "tr" : "en")]].map(([ad, k, h]) => ({ ad: c(ad), yer: yer(k), et: et(k), ac: typeof h === "function" ? h : () => this.setState({ sekme: h || k }), gir: () => { this.ust = k; this.ciz(); }, cik: () => { if (this.ust === k) { this.ust = null; this.ciz(); } } })); }
+      if (this.esyaDil !== s.dil) { this.esyaDil = s.dil; this.esya = [["Geçmiş kayıtlar", "kayit"], ["Takvim", "takvim"], ["Google bağlantısı", "google", "takvim"], ["Ses kaynağı", "ses"], ["Ses seviyeleri", "seviye", "ses"], ["Notlar", "not"], ["Yazıya dökme", "yazi"], ["Kasa ve özet", "kasa"], ["Ayarları kaydet", "disket", () => this.kaydet()], ["Verin nereye gidiyor?", "gizli"], ["Sorunlar", "sorun"], ["Toplantı türleri", "tur"], ["Son notun klasörünü aç", "sandik", () => this.notAc("")], ["English", "dil", () => this.dilSec(this.state.dil === "en" ? "tr" : "en")]].map(([ad, k, h]) => ({ ad: c(ad), yer: yer(k), et: et(k), ac: typeof h === "function" ? h : () => this.setState({ sekme: h || k }), gir: () => { this.ust = k; this.ciz(); }, cik: () => { if (this.ust === k) { this.ust = null; this.ciz(); } } })); }
 
       const ac = (k) => () => set({ sekme: k }), dg = (a, f) => ({ ad: c(a), ac: f }), serit = (z, yy) => ({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 20px", padding: "12px 24px", background: z, color: yy });
       const sorunlar = this.sorunlar(s), sayi = kesik ? s.sn - s.kesikBas : 0, kayitta = s.mod === "kayit";
@@ -257,6 +271,28 @@
         : !st ? [c("Bağlanıyorum"), "#b4c3ff", ""]
         : { kayit: [c("Kaydediyorum"), "#7fdcff", baslik(n.recording_title)], isle: [c("Notu yazıyorum"), "#cdb0ff", c("Bu pencereyi kapatabilirsin")], bitti: [c("Not kasada"), "#ffe27a", ""], bos: [c("Hazırım"), "#b4c3ff", toplantilar.length ? c("Sıradaki toplantı: ") + toplantilar[0].saat + " " + toplantilar[0].ad : s.google === "bagli" ? c("Yakında toplantı yok") : c("Takvim bağlı değil")] }[s.mod];
 
+      const T = n?.types, TA = { work: "İş toplantısı", status: "Durum turu ve duyuru", training: "Eğitim", presentation: "Tanıtım ve servis anlatımı", review: "İnceleme ve geri bildirim", external: "Dış görüşme", none: "Toplantı değil" };
+      const kat = T?.catalog || [], tAd = (k) => { const q = kat.find((x) => x.key === k); return q && (q.custom || q.changed) ? q.name : c(TA[k] || q?.name || k); };
+      const cipler = (secili, tikla) => (T?.all || []).map((k) => ({ ad: tAd(k), acik: secili.includes(k), sec: () => tikla(k), stil: { ...sec(secili.includes(k)), fontSize: "14px", minHeight: "36px" } }));
+      const sari = (acik) => (acik ? { background: "#ffe27a", color: "#231b02", fontWeight: 700, boxShadow: "inset 0 -4px 0 #c9a63f", fontSize: "14px", minHeight: "36px" } : { fontSize: "14px", minHeight: "36px" });
+      const turKutu = (ad, alt, secili, tikla, onay, vurgu) => ({ ad, alt, stil: { display: "flex", flexDirection: "column", gap: "10px", padding: "12px 14px", background: "#222250", boxShadow: vurgu ? "inset 0 0 0 2px #ffe27a" : "none" }, turler: cipler(secili, tikla), onay });
+      const turKutulari = !T?.on ? [] : [
+        ...(kayitta ? [turKutu(c("Bu toplantının türü (isteğe bağlı)"), c("Seçmezsen kayıt bitince sorarım. Birden fazla seçebilirsin."), T.recording, (k) => this.turCanli(k), [], false)] : []),
+        ...T.questions.map((q) => {
+          const o = q.suggestion, secili = s.tur[q.recording] ?? (o ? o.types || [o.type] : []);
+          const alt = !o ? "" : o.source === "previous" ? c("Önceki seçimin işaretli") : c("Önerim: ") + tAd(o.type) + (en ? ` (${Math.round(o.confidence * 100)}% sure)` : ` (%${Math.round(o.confidence * 100)} emin)`);
+          return turKutu(c(q.asking ? "Bu toplantı ne türdü: " : "Yazıya dökülüyor, türünü şimdiden seçebilirsin: ") + baslik(q.title), alt, secili, (k) => set({ tur: { ...s.tur, [q.recording]: this.turDegis(secili, k) } }),
+            [{ ad: c(secili.length > 1 ? "Bu türlerle özetle" : "Bu türle özetle"), ac: () => this.turOnayla(q.recording, secili), kapali: !secili.length, stil: sari(secili.length) }], q.asking);
+        }),
+        // Chosen, not written yet: the choice can still be changed.
+        ...(T.choices || []).map((q) => {
+          const secili = s.tur[q.recording] ?? q.types, degisti = secili.length && secili.join() !== q.types.join();
+          return turKutu(c(q.stage === "summarizing" ? "Özetleniyor: " : "Yazıya dökülüyor: ") + baslik(q.title), c("Not yazılana kadar türünü değiştirebilirsin"), secili, (k) => set({ tur: { ...s.tur, [q.recording]: this.turDegis(secili, k) } }),
+            [{ ad: c("Türü değiştir"), ac: () => this.turOnayla(q.recording, secili), kapali: !degisti, stil: sari(degisti) }], false);
+        }),
+      ];
+      const turBekliyor = !!T?.on && T.questions.some((q) => q.asking), etk = T?.labels;
+      if (turBekliyor && !kayitta && !kesik && st) { D[0] = c("Türünü bekliyorum"); D[1] = "#ffe27a"; D[2] = c("Tür seçilmeden özet yazılmaz"); }
       const dis = this.disari(s), kirli = this.kirli(s), adlar = { claude: "Claude", codex: "Codex", ollama: "Ollama", "openai-api": c("Başka bir API") };
       const gd = {
         bagli: ["Bağlı", "#8fe8b4", "Takvimin yalnız okunuyor, Zabıt ona bir şey yazmıyor."], hazir: ["Giriş yapılmadı", "#ffc04d", "Kimlik dosyası hazır. Google ile giriş yapınca toplantıların görünür."],
@@ -274,7 +310,8 @@
 
       const isle = s.mod === "isle", kAdim = isler(st) ? n.stage : 0, burada = [c("Bu bilgisayarda kalıyor"), "#8fe8b4"];
       const sz = dis.find((d) => d[0] === "ses"), ml = dis.find((d) => d[0] === "metin"), hw = st?.hardware, rw = st?.resolved_whisper, off = !!st?.privacy.offline;
-      const sekme = { not: "Notlar", kayit: "Kayıtlar", takvim: "Takvim", ses: "Ses", yazi: "Yazıya dökme", kasa: "Kasa ve özet", gizli: "Gizlilik", sorun: "Sorunlar" };
+      const sekme = { not: "Notlar", kayit: "Kayıtlar", tur: "Türler", takvim: "Takvim", ses: "Ses", yazi: "Yazıya dökme", kasa: "Kasa ve özet", gizli: "Gizlilik", sorun: "Sorunlar" };
+      const sab = s.sab, sabTur = sab && kat.find((x) => x.key === sab.key);
       const gun = (k) => new Date(k.mtime * 1000).toLocaleDateString(yerel, { day: "numeric", month: "long", year: "numeric" });
       const suz = (s.kayitlar || []).filter((k) => (baslik(k.title) + " " + k.title + " " + gun(k)).toLocaleLowerCase(yerel).includes(s.ara.trim().toLocaleLowerCase(yerel)));
       // The saved value stays in the list even when this computer no longer offers it.
@@ -285,6 +322,12 @@
 
       return {
         oda: this.setOda, sahne: this.setSahne, iz: this.setIz, hazir: () => { this.yuklendi = true; }, esyalar: this.esya, uyarilar, sorunlar, sorunYok: !sorunlar.length,
+        turler: kat.map((k) => ({ ad: tAd(k.key), alt: k.fixed ? c("Bu tür seçilince not yazılmaz.") : k.about, etiket: c(k.custom ? "Senin eklediğin" : k.changed ? "Değiştirdin" : ""), bolum: k.fixed ? "" : k.sections.length ? k.sections.map((b) => b[0].replace("{self}", s.f.ad || "")).join(" · ") : c("Özgün iş toplantısı düzeni: kararlar ve kişi bazlı yapılacaklar"), duzenle: k.fixed ? [] : [dg("Düzenle", () => this.sabAc(k))] })),
+        sabYok: !sab, sabVar: !!sab, sabYeni: () => this.sabAc(null), sabBaslik: sab ? (sab.key ? c("Türü düzenle: ") + tAd(sab.key) : c("Yeni tür")) : "",
+        sab: sab ? { ad: sab.name, adYaz: (e) => this.sabYaz("name", e.target.value), tanim: sab.about, tanimYaz: (e) => this.sabYaz("about", e.target.value), kaydet: () => this.sabKaydet(), vazgec: () => set({ sab: null }), ekle: () => this.sabYaz("sections", [...sab.sections, ["", ""]]), ekleKapali: sab.sections.length >= 12,
+          bolumler: sab.sections.map((b, i) => ({ no: i + 1, baslik: b[0], govde: b[1], baslikYaz: (e) => this.sabBolum(i, 0, e.target.value), govdeYaz: (e) => this.sabBolum(i, 1, e.target.value), sil: () => this.sabYaz("sections", sab.sections.filter((_, n) => n !== i)) })),
+          geri: sabTur && (sabTur.custom || sabTur.changed) ? [dg(sabTur.custom ? "Türü sil" : "İlk hâline döndür", () => this.sabSil())] : [] } : {},
+        turKutulari, etiketAd: etk ? (en ? `Confirmed meetings so far: ${etk.total} of ${etk.needed}.` : `Şimdiye kadar onaylanan toplantı: ${etk.total} / ${etk.needed}.`) : "",
         bildirim: s.bildirim, bildirimStil: { position: "absolute", left: "50%", bottom: "16px", transform: "translateX(-50%)", padding: "10px 18px", background: "#ebeaff", color: "#15152f", fontWeight: 700, textAlign: "center", pointerEvents: "none", display: s.bildirim ? "block" : "none" },
         diller: [["TR", "tr", "Türkçe"], ["EN", "en", "English"]].map(([a, d, u]) => ({ ad: a, uzun: u, acik: s.dil === d, sec: () => this.dilSec(d), stil: { ...sec(s.dil === d), padding: "0 12px" } })),
         gizliAc: ac("gizli"), gizliAd: !st ? "" : dis.length ? c("Dışarı giden: ") + dis.map((d) => c(d[0])).join(", ") : c("Her şey bu bilgisayarda"), gizliStil: { background: "transparent", boxShadow: "none", padding: 0, textAlign: "left", textDecoration: "underline", textUnderlineOffset: "4px", fontSize: "14px", color: dis.length ? "#ffc04d" : "#8fe8b4" },
@@ -298,7 +341,7 @@
         dilSecenek: sakli(cev([["tr", "Türkçe"], ["en", "İngilizce"], ["auto", "Kendisi anlasın"]]), s.f.dil), cihazlar: sakli(cev([["auto", "Modele göre seç"], ["cpu", "İşlemci"], ["cuda", "NVIDIA ekran kartı"]]), s.f.cihaz), hesaplar: sakli(cev([["auto", "Modele göre seç"], ["int8", "int8, az bellek"], ["int8_float16", "int8_float16, 4 ile 6 GB ekran kartı"], ["float16", "float16, 8 GB ve üstü ekran kartı"]]), s.f.hesap),
         ozetler: cev([["claude", "Claude"], ["codex", "Codex"], ["ollama", "Ollama, bu bilgisayarda"], ["openai-api", "Başka bir API"]]), yedekler: sakli(cev([["codex", "Codex"], ["codex,ollama", "Codex, sonra Ollama"], ["ollama", "Yalnız Ollama"], ["claude", "Claude"], ["", "Yedek kullanma"]]), s.f.yedek), obsIpucu: c(st?.config.recorder.has_obs_password ? "Kayıtlı, değiştirmek için yaz" : "Kayıtlı parola yok"),
         ayarda: ["takvim", "ses", "yazi", "kasa"].includes(s.sekme), kirli, kirliAd: c(kirli ? "Kaydedilmemiş değişiklik var" : "Bütün ayarlar kayıtlı"), kirliEn: kirli ? "100%" : "120px", kirliRenk: kirli ? "#ffe27a" : "#bdbde6", kaydet: () => this.kaydet(), vazgec: () => this.setState((q) => ({ f: { ...q.kf, cevrimdisi: q.f.cevrimdisi }, kf: null })), kaydetStil: kirli ? { background: "#ffe27a", color: "#231b02", fontWeight: 700, boxShadow: "inset 0 -4px 0 #c9a63f" } : {},
-        ozetVar: !!rep && s.mod !== "kayit" && !isle, ozet, notYolu: rep?.note_path || "", gorevAd: rep ? (en ? `Tasks added to your to-do list: ${rep.tasks_added}` : `Yapılacaklar listene ${rep.tasks_added} görev eklendi.`) : "", notDurum: c(s.notDurum),
+        ozetVar: !!rep && s.mod !== "kayit" && !isle, notAc: () => this.notAc(""), ozet, notYolu: rep?.note_path || "", gorevAd: rep ? (en ? `Tasks added to your to-do list: ${rep.tasks_added}` : `Yapılacaklar listene ${rep.tasks_added} görev eklendi.`) : "", notDurum: c(s.notDurum),
         isleniyor: isler(st), isAd: c(isle ? "İşlenen toplantı: " : "Önceki toplantı arkada işleniyor: ") + baslik(n?.processing_title || "") + (st?.processing_count > 1 ? c(", sırada bekleyen: ") + (st.processing_count - 1) : ""),
         adimlar: ["Yazıya dökülüyor", "Özetleniyor", "Kasaya kaydediliyor"].map((a, i) => ({ ad: c(a), stil: { padding: "10px 12px", background: i < kAdim ? "#cdb0ff" : i === kAdim ? "#4b3787" : "#2a2a57", color: i < kAdim ? "#1d1038" : "#ebeaff", fontWeight: i === kAdim ? 700 : 500 } })),
         renk: D[1], durumAd: D[0], durumAlt: D[2], kayitta, bosta: !!st && !kayitta, sure: this.sure(s.sn), isaretle: () => this.isaretle(), bitir: () => this.bitir(), iptalYok: !s.iptalSor, iptalSoruluyor: !!s.iptalSor, iptalSor: () => set({ iptalSor: true }), iptalVazgec: () => set({ iptalSor: false }), iptalEt: () => this.iptalEt(), basla: () => this.basla(), baslik: s.baslik, baslikYaz: (e) => set({ baslik: e.target.value }),
@@ -307,7 +350,12 @@
         t: { [s.sekme]: true }, f: s.f, y, notlar: s.notlar, notYaz: (e) => this.notYaz(e.target.value),
         isaretler: (kayitta ? s.isaretler : []).map((i) => ({ ...i, sure: this.sure(i.t), yaz: (e) => this.isaretYaz(i.id, e.target.value), sil: () => this.isaretSil(i.id) })), isaretYok: !kayitta || !s.isaretler.length,
         ara: s.ara, araYaz: (e) => set({ ara: e.target.value }), kayitYok: s.kayitlar !== null && !suz.length, kayitSayi: suz.length + c(" kayıt"), yenile: () => this.kayitAl(true),
-        kayitlar: suz.map((k) => ({ ad: baslik(k.title), gun: gun(k), sure: k.seconds === null ? c("süresi bilinmiyor") : uzun(k.seconds), boyut: Math.max(1, Math.round(k.size / 1048576)) + " MB", metin: c(k.busy ? "Şu an kaydediliyor ya da işleniyor" : k.has_transcript ? "Metni hazır, yeniden dinlenmez" : "Metni yok, ses yeniden dinlenir"), ses: k.gaps === null ? c("Ses boşluğu ölçülmemiş") : k.gaps ? k.gaps + c(" yerde ses boşluğu var, sessizlik de olabilir") : c("Ses eksiksiz"), renk: k.gaps === null ? "#bdbde6" : k.gaps ? "#ffaaa3" : "#a9e8d6", dugme: c(s.yenile === k.filename ? "Sıraya alındı" : "Yeniden özetle"), ozetle: () => this.yap(async () => { await ask("/api/recordings/reprocess", { filename: k.filename }); this.setState({ yenile: k.filename }); }, "Yeniden özetleniyor") })),
+        kayitlar: suz.map((k) => ({ ad: baslik(k.title), gun: gun(k), sure: k.seconds === null ? c("süresi bilinmiyor") : uzun(k.seconds), boyut: Math.max(1, Math.round(k.size / 1048576)) + " MB", metin: c(k.busy ? "Şu an kaydediliyor ya da işleniyor" : k.has_transcript ? "Metni hazır, yeniden dinlenmez" : "Metni yok, ses yeniden dinlenir"), ses: k.gaps === null ? c("Ses boşluğu ölçülmemiş") : k.gaps ? k.gaps + c(" yerde ses boşluğu var, sessizlik de olabilir") : c("Ses eksiksiz"), renk: k.gaps === null ? "#bdbde6" : k.gaps ? "#ffaaa3" : "#a9e8d6", dugme: c(s.yenile === k.filename ? "Sıraya alındı" : "Yeniden özetle"),
+          // With types on, the button opens the kinds first. None comes ticked: a tick asks for
+          // that note to be written (again), and adding one kind must not redo the others.
+          ozetle: T?.on ? () => set({ ktur: s.ktur[k.filename] ? {} : { [k.filename]: [] } }) : () => this.yap(async () => { await ask("/api/recordings/reprocess", { filename: k.filename }); this.setState({ yenile: k.filename }); }, "Yeniden özetleniyor"),
+          turAd: T?.on && k.types.length ? c("Özetlendiği tür: ") + k.types.map(tAd).join(", ") : "", klasor: k.has_folder ? [dg("Notu aç", () => this.notAc(k.filename))] : [],
+          sec: (() => { const secili = s.ktur[k.filename]; return !T?.on || !secili ? [] : [{ turler: cipler(secili, (t) => set({ ktur: { [k.filename]: this.turDegis(secili, t) } })), onayAd: c(!secili.length ? "Türü Zabıt önersin" : secili.length > 1 ? "Bu türlerle özetle" : "Bu türle özetle"), onayStil: sari(true), onay: () => this.turleOzetle(k.filename, secili), kapali: !!k.busy }]; })() })),
         yerler: [["Bu bilgisayarda", "local"], ["API ile", "api"]].map(([a, v]) => ({ ad: c(a), acik: s.f.yer === v, sec: () => yaz("yer", v), stil: sec(s.f.yer === v) })),
         sesDene: () => this.sesDene(), sesDeneKapali: kayitta, sesDeneAd: c(kayitta ? "Kayıt sürerken seviyeler yukarıda" : { dinle: "Dinliyorum, bir şey söyle", var: "Mikrofon duyuluyor, yeniden dene", yok: "Ses gelmedi, yeniden dene" }[s.dene] || "Mikrofonu 2 saniye dene"),
         hopDene: () => this.hopDene(), hopDeneAd: c(kayitta ? "Kayıt sürerken hoparlör denenmez" : { cal: "Ses çalıyorum, dinle", var: "Kayda ses geldi, duyduysan tamam", yok: "Kayda ses gelmedi, yeniden dene" }[s.hop] || "Hoparlörü 2 saniye dene"),

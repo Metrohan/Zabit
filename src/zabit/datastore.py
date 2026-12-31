@@ -178,6 +178,74 @@ def replaceable_note(audio_path: Path, data_dir: Path) -> Path | None:
     return None
 
 
+def update_meeting_record(audio_path: Path, data_dir: Path, **fields: object) -> None:
+    """Set fields in what is remembered about a recording; None removes one. Never raises."""
+    veri = _read_meeting(audio_path, data_dir)
+    for key, value in fields.items():
+        if value is None:
+            veri.pop(key, None)
+        else:
+            veri[key] = value
+    try:
+        hedef = _meeting_path(audio_path, data_dir)
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        hedef.write_text(json.dumps(veri, ensure_ascii=False, indent=1), encoding="utf-8")
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def recordings_awaiting_type(data_dir: Path) -> list[Path]:
+    """Recordings transcribed but never summarised: nobody had said what kind of meeting they were."""
+    found: list[Path] = []
+    try:
+        records = sorted((data_dir / TRANSCRIPTS).glob("*.json"))
+    except OSError:
+        return found
+    for record in records:
+        try:
+            veri = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(veri, dict) and veri.get("awaiting_type") and veri.get("audio"):
+            found.append(Path(str(veri["audio"])))
+    return found
+
+
+def remember_folder(
+    audio_path: Path, data_dir: Path, folder: Path, notes: tuple[tuple[str, Path], ...]
+) -> None:
+    """Remember the meeting's folder and each note in it, with the hash it was written with."""
+    kept = _read_meeting(audio_path, data_dir).get("notes")
+    kept = dict(kept) if isinstance(kept, dict) else {}
+    for kind, path in notes:
+        try:
+            kept[kind] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        except OSError:
+            continue
+    update_meeting_record(audio_path, data_dir, folder=str(folder), notes=kept)
+
+
+def replaceable_folder(audio_path: Path, data_dir: Path) -> tuple[Path | None, dict[str, Path]]:
+    """The folder written earlier for this recording, and the notes in it nobody has changed since."""
+    veri = _read_meeting(audio_path, data_dir)
+    try:
+        folder = Path(veri["folder"])
+    except (KeyError, TypeError):
+        return None, {}
+    if not folder.is_dir():
+        return None, {}
+    untouched: dict[str, Path] = {}
+    notes = veri.get("notes")
+    for kind, note in (notes.items() if isinstance(notes, dict) else ()):
+        try:
+            path = Path(note["path"])
+            if hashlib.sha256(path.read_bytes()).hexdigest() == note["sha256"]:
+                untouched[str(kind)] = path
+        except (KeyError, TypeError, OSError):
+            continue
+    return folder, untouched
+
+
 def write_summary_copy(
     data_dir: Path,
     *,

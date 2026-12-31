@@ -38,7 +38,7 @@ button:disabled{opacity:.6;cursor:default}
 .sol>section{flex:1 0 auto!important}
 .sahnekap{flex:0 1 calc(100cqw * 9 / 16);min-height:0;container-type:size;display:flex;justify-content:center;align-items:center;background:#0a0b16;position:relative;overflow:hidden}
 .yan{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:none}
-.sahne{z-index:1}
+.sahne{z-index:1;overflow:visible!important} /* an object may reach past the middle drawing */
 /* Never smaller than the window allows, never so small that the wide drawing runs out. */
 .sahne{flex:none;width:max(min(100cqw,calc(100cqh * 16 / 9)),calc(100cqw * var(--oran,0)))!important}
 }
@@ -52,23 +52,7 @@ button:disabled{opacity:.6;cursor:default}
 <template id="panel">
 <div style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 16px; line-height: 1.5; color: #ebeaff; background: #11112a; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: stretch" class="kok">
 <main class="sol" style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column">
-<div class="sahnekap">
-<div class="sahne" style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #14143a; overflow: hidden">
-<img src="/night/room.png" alt="" ref="{{ oda }}" onLoad="{{ hazir }}" style="display: none">
-<canvas width="1536" height="864" ref="{{ sahne }}" role="img" aria-label="Gece, açık penceresinden yıldızlar ve şehir ışıkları görünen bir oda. Siyah kapüşonlu, kulaklıklı biri arkası dönük, iki ekranın karşısında klavye başında oturuyor. Ekranların rengi kaydın durumunu gösteriyor." style="height: 100%; image-rendering: auto"></canvas>
-<sc-for list="{{ esyalar }}" as="e">
-<button type="button" class="hs" onClick="{{ e.ac }}" onMouseEnter="{{ e.gir }}" onMouseLeave="{{ e.cik }}" onFocus="{{ e.gir }}" onBlur="{{ e.cik }}" aria-label="{{ e.ad }}" style="{{ e.yer }}"></button><span class="et" aria-hidden="true" style="{{ e.et }}">{{ e.ad }}</span>
-</sc-for>
-<div role="status" style="{{ bildirimStil }}">{{ bildirim }}</div>
-</div>
-</div>
-<sc-for list="{{ uyarilar }}" as="u">
-<div role="alert" style="{{ u.stil }}">
-<strong style="flex: 1 1 280px">{{ u.ad }}</strong>
-<sc-for list="{{ u.dugmeler }}" as="d"><button type="button" onClick="{{ d.ac }}" style="background: #22060c; color: #ffffff; box-shadow: none">{{ d.ad }}</button></sc-for>
-</div>
-</sc-for>
-<section aria-label="Kayıt" style="flex: 1; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; background: #1a1a3c">
+<header aria-label="Durum" style="padding: 14px 24px; background: #1a1a3c">
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px">
 <div style="flex: 1 1 260px; min-width: 0">
 <h1 style="margin: 0; font-family: 'Jersey 20', Consolas, monospace; font-weight: 400; font-size: 42px; line-height: 1; color: {{renk}}">{{ durumAd }}</h1>
@@ -90,6 +74,33 @@ button:disabled{opacity:.6;cursor:default}
 </div>
 </sc-if>
 </div>
+</header>
+<div class="sahnekap">
+<div class="sahne" style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #14143a; overflow: hidden">
+<img src="/night/room.png" alt="" ref="{{ oda }}" onLoad="{{ hazir }}" style="display: none">
+<canvas width="1536" height="864" ref="{{ sahne }}" role="img" aria-label="Gece, açık penceresinden yıldızlar ve şehir ışıkları görünen bir oda. Siyah kapüşonlu, kulaklıklı biri arkası dönük, iki ekranın karşısında klavye başında oturuyor. Ekranların rengi kaydın durumunu gösteriyor." style="height: 100%; image-rendering: auto"></canvas>
+<sc-for list="{{ esyalar }}" as="e">
+<button type="button" class="hs" onClick="{{ e.ac }}" onMouseEnter="{{ e.gir }}" onMouseLeave="{{ e.cik }}" onFocus="{{ e.gir }}" onBlur="{{ e.cik }}" aria-label="{{ e.ad }}" style="{{ e.yer }}"></button><span class="et" aria-hidden="true" style="{{ e.et }}">{{ e.ad }}</span>
+</sc-for>
+<div role="status" style="{{ bildirimStil }}">{{ bildirim }}</div>
+</div>
+</div>
+<sc-for list="{{ uyarilar }}" as="u">
+<div role="alert" style="{{ u.stil }}">
+<strong style="flex: 1 1 280px">{{ u.ad }}</strong>
+<sc-for list="{{ u.dugmeler }}" as="d"><button type="button" onClick="{{ d.ac }}" style="background: #22060c; color: #ffffff; box-shadow: none">{{ d.ad }}</button></sc-for>
+</div>
+</sc-for>
+<section aria-label="Kayıt" style="flex: 1; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; background: #1a1a3c">
+<sc-for list="{{ turKutulari }}" as="q">
+<div role="group" aria-label="{{ q.ad }}" style="{{ q.stil }}">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px"><b style="overflow-wrap: anywhere">{{ q.ad }}</b><span style="font-size: 14px; color: #bdbde6">{{ q.alt }}</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ q.turler }}" as="t"><button type="button" onClick="{{ t.sec }}" aria-pressed="{{ t.acik }}" style="{{ t.stil }}">{{ t.ad }}</button></sc-for>
+<sc-for list="{{ q.onay }}" as="o"><button type="button" onClick="{{ o.ac }}" disabled="{{ o.kapali }}" style="{{ o.stil }}">{{ o.ad }}</button></sc-for>
+</div>
+</div>
+</sc-for>
 <div>
 <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; margin-bottom: 8px; font-size: 14px; color: #bdbde6"><span><b style="color: #7fdcff">Üstte sen</b>, <b style="color: #ffb3d1">altta karşı taraf</b></span><span>{{ izAlt }}</span></div>
 <canvas width="360" height="44" ref="{{ iz }}" role="img" aria-label="Kaydın baştan sona ses izi" style="height: 88px; background: #0d0d22"></canvas>
@@ -115,7 +126,7 @@ button:disabled{opacity:.6;cursor:default}
 <label style="flex-direction: row; align-items: center; gap: 10px; min-height: 44px"><input id="cevrimdisi" type="checkbox" checked="{{ f.cevrimdisi }}" onChange="{{ y.cevrimdisi }}">Çevrimdışı çalış</label>
 </div>
 </div>
-<nav aria-label="Bölümler" style="padding: 0 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<nav aria-label="Bölümler" style="padding: 0 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
 <sc-for list="{{ sekmeler }}" as="s"><button type="button" onClick="{{ s.ac }}" aria-pressed="{{ s.acik }}" style="{{ s.stil }}">{{ s.ad }}</button></sc-for>
 </nav>
 <div style="padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 16px; flex: 1">
@@ -126,7 +137,7 @@ button:disabled{opacity:.6;cursor:default}
 <sc-for list="{{ ozet }}" as="o"><p style="{{ o.stil }}">{{ o.ad }}</p></sc-for>
 <p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Notun yeri: {{ notYolu }}</p>
 <p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">{{ gorevAd }}</p>
-<button type="button" onClick="{{ kopyala }}">{{ kopyaAd }}</button>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button type="button" onClick="{{ notAc }}">Not klasörünü aç</button><button type="button" onClick="{{ kopyala }}">{{ kopyaAd }}</button></div>
 </sc-if>
 <label for="notlar" style="font-size: 16px; color: #ebeaff; font-weight: 700">Toplantı notların</label>
 <textarea id="notlar" value="{{ notlar }}" onChange="{{ notYaz }}" placeholder="Aklında kalsın istediğini yaz" style="min-height: 168px; resize: vertical; line-height: 1.55"></textarea>
@@ -142,9 +153,32 @@ button:disabled{opacity:.6;cursor:default}
 <label for="ara">Kayıtlarda ara<input id="ara" type="search" value="{{ ara }}" onChange="{{ araYaz }}" placeholder="Başlık ya da gün"></label>
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px"><span style="font-size: 14px; color: #bdbde6">{{ kayitSayi }}</span><button type="button" onClick="{{ yenile }}">Listeyi yenile</button></div>
 <sc-for list="{{ kayitlar }}" as="k">
-<div style="padding-bottom: 16px; border-bottom: 2px solid #34346a; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center"><div style="flex: 1 1 180px; min-width: 0"><b>{{ k.ad }}</b><div style="font-size: 14px; color: #bdbde6">{{ k.gun }}, {{ k.sure }}, {{ k.boyut }}</div><div style="font-size: 14px; color: #bdbde6">{{ k.metin }}</div><div style="font-size: 14px; color: {{ k.renk }}">{{ k.ses }}</div></div><button type="button" onClick="{{ k.ozetle }}">{{ k.dugme }}</button></div>
+<div style="padding-bottom: 16px; border-bottom: 2px solid #34346a; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center"><div style="flex: 1 1 180px; min-width: 0"><b>{{ k.ad }}</b><div style="font-size: 14px; color: #bdbde6">{{ k.gun }}, {{ k.sure }}, {{ k.boyut }}</div><div style="font-size: 14px; color: #bdbde6">{{ k.metin }}</div><div style="font-size: 14px; color: {{ k.renk }}">{{ k.ses }}</div><div style="font-size: 14px; color: #ffe27a">{{ k.turAd }}</div></div><div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ k.klasor }}" as="d"><button type="button" onClick="{{ d.ac }}">{{ d.ad }}</button></sc-for><button type="button" onClick="{{ k.ozetle }}">{{ k.dugme }}</button></div>
+<sc-for list="{{ k.sec }}" as="q"><div role="group" aria-label="Özetlenecek türler" style="flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ q.turler }}" as="t"><button type="button" onClick="{{ t.sec }}" aria-pressed="{{ t.acik }}" style="{{ t.stil }}">{{ t.ad }}</button></sc-for><button type="button" onClick="{{ q.onay }}" disabled="{{ q.kapali }}" style="{{ q.onayStil }}">{{ q.onayAd }}</button></div></sc-for></div>
 </sc-for>
 <sc-if value="{{ kayitYok }}"><p style="margin: 0; color: #bdbde6">Bu aramaya uyan kayıt yok.</p></sc-if>
+</sc-if>
+
+<sc-if value="{{ t.tur }}">
+<sc-if value="{{ sabYok }}">
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Her türün özeti kendi bölümleriyle yazılır. Bölümleri değiştirebilir, kendi türünü ekleyebilirsin.</p>
+<sc-for list="{{ turler }}" as="k">
+<div style="padding-bottom: 14px; border-bottom: 2px solid #34346a; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center"><div style="flex: 1 1 180px; min-width: 0"><b>{{ k.ad }}</b> <span style="font-size: 14px; color: #ffe27a">{{ k.etiket }}</span><div style="font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">{{ k.alt }}</div><div style="font-size: 14px; color: #a9e8d6; overflow-wrap: anywhere">{{ k.bolum }}</div></div><sc-for list="{{ k.duzenle }}" as="d"><button type="button" onClick="{{ d.ac }}">{{ d.ad }}</button></sc-for></div>
+</sc-for>
+<button type="button" onClick="{{ sabYeni }}">Yeni tür ekle</button>
+</sc-if>
+<sc-if value="{{ sabVar }}">
+<h2 style="margin: 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere">{{ sabBaslik }}</h2>
+<label for="sabAd">Türün adı<input id="sabAd" value="{{ sab.ad }}" onChange="{{ sab.adYaz }}" maxlength="60"></label>
+<label for="sabTanim">Hangi toplantılar bu türdür<textarea id="sabTanim" value="{{ sab.tanim }}" onChange="{{ sab.tanimYaz }}" maxlength="300" style="min-height: 72px; resize: vertical; line-height: 1.5"></textarea></label>
+<p style="margin: -8px 0 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Zabıt türü önerirken bu tanıma bakar.</p>
+<sc-for list="{{ sab.bolumler }}" as="b">
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #222250"><label>Bölüm başlığı<input value="{{ b.baslik }}" onChange="{{ b.baslikYaz }}" maxlength="80"></label><label>Altına ne yazılsın<textarea value="{{ b.govde }}" onChange="{{ b.govdeYaz }}" maxlength="800" style="min-height: 72px; resize: vertical; line-height: 1.5"></textarea></label><button type="button" onClick="{{ b.sil }}" style="align-self: flex-start">Bölümü sil</button></div>
+</sc-for>
+<p style="margin: 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Kısa özet her notun başına kendiliğinden gelir. Hiç bölüm yoksa özgün iş toplantısı düzeni kullanılır. Başlıkta {self} yazarsan yerine adın gelir.</p>
+<button type="button" onClick="{{ sab.ekle }}" disabled="{{ sab.ekleKapali }}">Bölüm ekle</button>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button type="button" onClick="{{ sab.kaydet }}" style="background: #ffe27a; color: #231b02; font-weight: 700; box-shadow: inset 0 -4px 0 #c9a63f">Türü kaydet</button><button type="button" onClick="{{ sab.vazgec }}">Vazgeç</button><sc-for list="{{ sab.geri }}" as="d"><button type="button" onClick="{{ d.ac }}">{{ d.ad }}</button></sc-for></div>
+</sc-if>
 </sc-if>
 
 <sc-if value="{{ t.takvim }}">
@@ -220,6 +254,8 @@ button:disabled{opacity:.6;cursor:default}
 <label for="ozet">Özeti yazan<select id="ozet" options="{{ ozetler }}" value="{{ f.ozet }}" onChange="{{ y.ozet }}"></select></label>
 <label for="yedek">O yanıt vermezse<select id="yedek" options="{{ yedekler }}" value="{{ f.yedek }}" onChange="{{ y.yedek }}"></select></label>
 <label style="flex-direction: row; align-items: center; gap: 12px"><input id="taslak" type="checkbox" checked="{{ f.taslak }}" onChange="{{ y.taslak }}">Hiçbiri olmazsa ham metni taslak olarak sakla</label>
+<label style="flex-direction: row; align-items: center; gap: 12px"><input id="tur" type="checkbox" checked="{{ f.tur }}" onChange="{{ y.tur }}">Özetten önce toplantının türünü sor</label>
+<p style="margin: -8px 0 0; font-size: 14px; color: #bdbde6; overflow-wrap: anywhere">Açıkken özet türe göre yazılır ve her toplantı kendi klasörüne girer. Tür seçilene kadar özet yazılmaz. <span>{{ etiketAd }}</span></p>
 <details class="gel"><summary>Gelişmiş</summary>
 <div>
 <label for="altKlasor">Proje içindeki toplantı klasörü<input id="altKlasor" value="{{ f.altKlasor }}" onChange="{{ y.altKlasor }}"></label>

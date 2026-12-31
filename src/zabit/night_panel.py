@@ -23,12 +23,15 @@ from zabit.calendar_watcher import (
     saved_calendar_service,
 )
 from zabit.controller import PipelineState
+from zabit.meeting_types import TYPES, catalog, clean_types, label_counts
 from zabit.retention import AUDIO_EXTENSIONS, is_empty_side_file
 
 if TYPE_CHECKING:
     from zabit.web_ui import WebUIServer
 
 STAGES = ("transcribing", "summarizing", "writing")
+# Waiting for the meeting's type sits between the first two; the page shows it as its own question.
+STAGE_OF = {"transcribing": 0, "asking": 1, "summarizing": 1, "writing": 2}
 CALENDAR_CACHE_SECONDS = 60.0
 CALENDAR_WINDOW_MINUTES = 12 * 60
 
@@ -199,7 +202,7 @@ class NightPanel:
             "marks": ctrl.marks,
             "gaps": ctrl.recording_gaps,
             "processing_title": ctrl.processing_title,
-            "stage": STAGES.index(stage) if stage in STAGES else 0,
+            "stage": STAGE_OF.get(stage, 0),
             "error": (
                 {
                     "text": ctrl.last_error,
@@ -210,6 +213,16 @@ class NightPanel:
                 else None
             ),
             "calendar": self.calendar(),
+            "types": {
+                "on": ctrl.cfg.general.ask_meeting_type and not ctrl.cfg.is_offline,
+                "all": list(TYPES),
+                "names": {k.key: k.name(ctrl.cfg.general.language) for k in TYPES.values()},
+                "catalog": catalog(ctrl.cfg.general.language),
+                "recording": ctrl.recording_types,
+                "questions": ctrl.type_questions,
+                "choices": ctrl.type_choices,
+                "labels": label_counts(ctrl.cfg.resolve_data_dir()),
+            },
         }
         return out
 
@@ -258,9 +271,59 @@ class NightPanel:
                     # None: recorded before gaps were kept, so nobody knows.
                     "gaps": len(gaps) if isinstance(gaps, list) else None,
                     "busy": path.name in busy,
+                    # What it was summarised as, and whether its folder is still there to open.
+                    "types": self._written_types(record),
+                    "has_folder": bool(self.note_folder(path)),
                 }
             )
         return out
+
+    @staticmethod
+    def _written_types(record: dict) -> list[str]:
+        """Every kind this recording has a note for, not only the kinds of its last run."""
+        notes = record.get("notes")
+        found = []
+        for kind, note in (notes.items() if isinstance(notes, dict) else ()):
+            try:
+                if Path(note["path"]).is_file():
+                    found.append(kind)
+            except (KeyError, TypeError):
+                continue
+        return clean_types(found) or clean_types(record.get("types"))
+
+    def note_folder(self, audio_path: Path) -> Path | None:
+        """Where this recording's note(s) are: its own folder, or the folder of its single note."""
+        record = datastore.meeting_record(audio_path, self._server.controller.cfg.resolve_data_dir())
+        for key, parent in (("folder", False), ("note", True)):
+            try:
+                found = Path(record[key])
+            except (KeyError, TypeError):
+                continue
+            found = found.parent if parent else found
+            if found.is_dir():
+                return found
+        return None
+
+    def last_note_folder(self) -> Path | None:
+        """The folder of the note written last; after a restart, of the newest recording that has one.
+
+        With no note anywhere yet it is the vault itself, so the click still shows where notes will go.
+        """
+        ctrl = self._server.controller
+        report = ctrl.last_report
+        if report and report.note_path.parent.is_dir():
+            return report.note_path.parent
+        folder = self._server.recordings_dir
+        try:
+            newest = sorted((p for p in folder.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            newest = []
+        for path in newest[:50]:
+            found = self.note_folder(path)
+            if found:
+                return found
+        vault = ctrl.cfg.vault.path
+        return vault if vault and Path(vault).is_dir() else None
 
     # --- devices and calendar -------------------------------------------------
 

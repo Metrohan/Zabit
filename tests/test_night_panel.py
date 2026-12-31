@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from zabit import audio_devices, datastore, night_panel
+from zabit import audio_devices, datastore, meeting_types, night_panel
 from zabit.calendar_watcher import CalendarSignInNeeded
 from zabit.config import AppConfig, CalendarConfig, GeneralConfig, VaultConfig, load_config
 from zabit.controller import PipelineController, PipelineState
@@ -502,3 +502,34 @@ def test_the_speaker_test_tells_its_own_tone_from_stale_noise():
     assert audio_devices.tone_share(under_music, rate) > audio_devices.TONE_SHARE_FLOOR
     assert audio_devices.tone_share(array.array("h", [0] * 100), rate) == 0.0
     assert len(audio_devices.tone_pcm16(rate, 0.5, 2)) == rate
+
+
+def test_a_summarised_recording_shows_its_kinds_and_opens_its_folder(panel, opened_documents):
+    ctrl, _server, client, _seen = panel
+    ctrl.cfg.general.ask_meeting_type = True
+    ctrl._summarize_typed_fn = lambda *_a: SummaryResult(project="inbox", summary_markdown="## Ozet\n- x", provider_used="fake")
+    ctrl.start_recording(title="Deneme")
+    name = ctrl.active_recording_path.name
+    assert ctrl.set_meeting_types(["status", "training"])
+    _finish(ctrl)
+
+    row = next(r for r in client.get("/api/night/recordings").json()["recordings"] if r["filename"] == name)
+    assert row["types"] == ["status", "training"] and row["has_folder"]
+    types = client.get("/api/night/status").json()["night"]["types"]
+    assert types["names"]["status"] == "Durum turu ve duyuru" and types["choices"] == []
+    assert [k["key"] for k in types["catalog"]][-1] == "none" and types["catalog"][-1]["fixed"]
+
+    opened_documents.clear()
+    assert client.post("/api/recordings/open", json={"filename": name}).json()["ok"]
+    assert client.post("/api/recordings/open", json={}).json()["ok"]  # the last note written
+    assert [p.name for p in opened_documents] == [opened_documents[0].name] * 2
+    assert (opened_documents[0] / "durum-turu.md").is_file()
+
+    # A kind made in the panel is offered at once and can be taken back.
+    try:
+        key = client.post("/api/meeting/catalog", json={"name": "Birebir", "about": "İki kişi.", "sections": [["Konular", "x"]]}).json()["key"]
+        assert key == "birebir" and "birebir" in client.get("/api/night/status").json()["night"]["types"]["all"]
+        client.post("/api/meeting/catalog/remove", json={"key": key}).json()
+        assert "birebir" not in client.get("/api/night/status").json()["night"]["types"]["all"]
+    finally:
+        meeting_types.load_catalog(None)

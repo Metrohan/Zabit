@@ -122,6 +122,17 @@ def focus_viewer(config_dir: Path) -> bool:
         return False
 
 
+def _question_waiting(url: str) -> bool:
+    """Whether the Zabıt behind this panel is waiting for an answer from the person."""
+    try:
+        import httpx
+
+        resp = httpx.get(f"{url.rstrip('/')}/api/meeting/pending", timeout=2.0, trust_env=False)
+        return resp.status_code == 200 and bool(resp.json().get("awaiting"))
+    except Exception:
+        return False
+
+
 def run_viewer(url: str, *, storage_dir: Path, config_dir: Path) -> None:
     """Show a panel that another process serves. Closing this window ends only the window."""
     note = _viewer_file(config_dir)
@@ -135,7 +146,13 @@ def run_viewer(url: str, *, storage_dir: Path, config_dir: Path) -> None:
                 pass
 
     try:
-        run_window(url, storage_dir=storage_dir, busy=lambda: False, on_shown=opened)
+        run_window(
+            url,
+            storage_dir=storage_dir,
+            busy=lambda: False,
+            on_shown=opened,
+            must_stay=lambda: _question_waiting(url),
+        )
     finally:
         try:
             if json.loads(note.read_text(encoding="utf-8")).get("pid") == os.getpid():
@@ -152,12 +169,15 @@ def run_window(
     on_hidden: Callable[[], None] | None = None,
     register_show: Callable[[Callable[[], bool]], None] | None = None,
     on_shown: Callable[[object], None] | None = None,
+    must_stay: Callable[[], bool] | None = None,
 ) -> None:
     """Show the panel in Zabıt's own window; returns when Zabıt should end.
 
     Must be called on the main thread. `busy()` says whether a recording or its
     processing is under way; `register_show` receives the function that brings
-    a hidden window back.
+    a hidden window back. While `must_stay()` is true the window does not
+    close at all: a meeting is waiting to be told what kind it was, and its
+    summary is not written until someone answers.
     """
     import webview
 
@@ -165,8 +185,19 @@ def run_window(
     state = {"hidden": False, "ending": False}
     window = webview.create_window(TITLE, url, width=1140, height=860, min_size=(720, 520), background_color="#0a0b16")
 
+    def remind() -> None:
+        try:
+            window.evaluate_js("window.zabitNight && window.zabitNight.turHatirlat()")
+        except Exception:
+            pass
+
     def closing():
-        if state["ending"] or not busy():
+        if state["ending"]:
+            return True
+        if must_stay is not None and must_stay():
+            threading.Thread(target=remind, daemon=True).start()
+            return False
+        if not busy():
             return True
         state["hidden"] = True
         # Hiding from inside the handler would call back into the thread that
