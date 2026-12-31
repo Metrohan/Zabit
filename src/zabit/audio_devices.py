@@ -358,11 +358,148 @@ def _test_output_windows(monitor_id: str | None, duration: float) -> dict[str, f
     return result
 
 
+def _find_linux_output_pair(monitor_id: str | None) -> tuple[str, str]:
+    """Resolve (sink_name, monitor_source) on Linux via pactl."""
+    pactl = shutil.which("pactl")
+    if not pactl:
+        raise RuntimeError("pactl bulunamadı.")
+
+    def _run(*args: str) -> str:
+        proc = _proc.run([pactl, *args], capture_output=True, text=True, timeout=5, check=False)
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+
+    short_sources = _run("list", "short", "sources")
+    default_sink = _run("get-default-sink")
+    _, monitors = parse_pactl_sources(short_sources, default_sink=default_sink)
+
+    wanted = (monitor_id or "").strip()
+    if wanted:
+        exact = next((m.id for m in monitors if m.id == wanted), None)
+        if exact is None:
+            wanted_cf = wanted.casefold()
+            exact = next((m.id for m in monitors if wanted_cf in m.id.casefold()), None)
+        if exact is None:
+            raise RuntimeError(f"Ses çıkışı bulunamadı: {monitor_id}")
+        monitor_source = exact
+        sink_name = monitor_source.removesuffix(".monitor")
+        return sink_name, monitor_source
+
+    if not default_sink:
+        raise RuntimeError("Ses çıkışı bulunamadı: varsayılan çıkış")
+    monitor_source = f"{default_sink}.monitor"
+    if monitors and all(m.id != monitor_source for m in monitors):
+        raise RuntimeError(f"Ses çıkışı bulunamadı: {monitor_source}")
+    return default_sink, monitor_source
+
+
+def _test_output_linux(monitor_id: str | None, duration: float) -> dict[str, float | int | str | bool]:
+    """Play a 440 Hz test tone to a PipeWire/PulseAudio sink and capture its monitor."""
+    ffmpeg = find_tool("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg bulunamadı.")
+
+    sink_name, monitor_source = _find_linux_output_pair(monitor_id)
+    rate = 48000
+    tone = tone_pcm16(rate, duration, 2).tobytes()
+
+    capture_cmd = [
+        ffmpeg,
+        "-y",
+        "-v",
+        "error",
+        "-t",
+        f"{duration + 0.5:.2f}",
+        "-f",
+        "pulse",
+        "-i",
+        monitor_source,
+        "-ac",
+        "1",
+        "-ar",
+        str(rate),
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]
+    paplay = shutil.which("paplay")
+    pw_cat = shutil.which("pw-cat")
+    if paplay:
+        play_cmd = [
+            paplay,
+            f"--device={sink_name}",
+            "--raw",
+            "--format=s16le",
+            f"--rate={rate}",
+            "--channels=2",
+        ]
+    elif pw_cat:
+        play_cmd = [
+            pw_cat,
+            "--playback",
+            f"--target={sink_name}",
+            f"--rate={rate}",
+            "--channels=2",
+            "--format=s16",
+            "-",
+        ]
+    else:
+        play_cmd = [
+            ffmpeg,
+            "-v",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            str(rate),
+            "-ac",
+            "2",
+            "-i",
+            "pipe:0",
+            "-f",
+            "pulse",
+            sink_name,
+        ]
+
+    cap = _proc.popen(capture_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    raw = b""
+    try:
+        time.sleep(0.15)
+        player = _proc.popen(play_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            player.communicate(input=tone, timeout=max(6.0, duration + 4.0))
+        except subprocess.TimeoutExpired:
+            player.kill()
+            player.communicate()
+        raw, _ = cap.communicate(timeout=max(8.0, duration + 5.0))
+    except subprocess.TimeoutExpired:
+        cap.kill()
+        raw, _ = cap.communicate()
+    finally:
+        if cap.poll() is None:
+            cap.kill()
+            cap.wait()
+
+    usable = len(raw) - (len(raw) % 2)
+    heard = array.array("h")
+    if usable > 0:
+        heard.frombytes(raw[:usable])
+    result: dict[str, float | int | str | bool] = dict(levels_from_pcm16(heard))
+    share = tone_share(heard, rate)
+    result["tone_share"] = round(share, 3)
+    result["has_signal"] = bool(result["has_signal"]) and share >= TONE_SHARE_FLOOR
+    result["source"] = monitor_source
+    return result
+
+
 def test_output_device(monitor_id: str | None = None, *, duration: float = 2.0) -> dict[str, float | int | str | bool]:
     """Play a tone on the chosen output and report whether a recording would hear it."""
-    if platform.system().lower() != "windows":
-        raise RuntimeError("Hoparlör denemesi şimdilik yalnız Windows'ta çalışıyor.")
-    return _test_output_windows(monitor_id, max(0.5, min(5.0, duration)))
+    clamped = max(0.5, min(5.0, duration))
+    system = platform.system().lower()
+    if system == "windows":
+        return _test_output_windows(monitor_id, clamped)
+    if system == "linux":
+        return _test_output_linux(monitor_id, clamped)
+    raise RuntimeError("Hoparlör denemesi bu platformda desteklenmiyor.")
 
 
 test_output_device.__test__ = False  # not a pytest test, whatever its name says
