@@ -285,6 +285,18 @@ class PipelineController:
             return self._active_metadata.title if self._active_metadata else ""
 
     @property
+    def output_fallback(self) -> dict | None:
+        """The pinned output was missing and another one is being recorded: {"wanted", "used"}."""
+        with self._lock:
+            rec = self._recorder if self._state == PipelineState.RECORDING else None
+        if rec is None or not getattr(rec, "loopback_fallback", None):
+            return None
+        return {
+            "wanted": str(getattr(rec, "loopback_hint", "") or ""),
+            "used": str(getattr(rec, "selected_loopback", "") or ""),
+        }
+
+    @property
     def recording_problem(self) -> dict | None:
         """What is wrong with the running recording: {"text", "active"}.
 

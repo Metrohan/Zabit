@@ -182,6 +182,7 @@ class NightPanel:
             "trace_from": 0,
             "trace": [],
             "problem": None,
+            "output_fallback": ctrl.output_fallback,
         }
         with self._lock:
             if path is not None and path.name == self._recording:
