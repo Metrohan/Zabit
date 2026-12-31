@@ -92,3 +92,61 @@ def test_obs_websocket_recorder_start_and_stop(tmp_path: Path):
     assert rec.is_recording is False
     assert result_path == obs_file
     assert result_path.exists()
+
+
+def test_linux_pipewire_live_meters_from_wav_tail(tmp_path: Path):
+    import time
+    import wave
+
+    from zabit.recorders import channel_meters
+
+    wav_path = tmp_path / "live.wav"
+    # Stereo: Left (mic) loud ~-6 dBFS, Right (system) silent
+    pcm = array.array("h")
+    for _ in range(1600):
+        pcm.append(16384)
+        pcm.append(0)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(pcm.tobytes())
+
+    rec = LinuxPipeWireRecorder()
+    rec._channels = 2
+    rec._channel_names = ("mic", "system")
+    rec._totals = {"mic": [0, 0, 0], "system": [0, 0, 0]}
+    rec._recent = {}
+    rec._meter_stop.clear()
+    rec._read_wav_tail(wav_path)
+
+    meters = channel_meters(rec)
+    assert set(meters) == {"mic", "system"}
+    assert meters["mic"]["silent"] is False
+    assert meters["mic"]["live_rms_db"] == pytest.approx(-6.0, abs=0.2)
+    assert meters["system"]["silent"] is True
+    assert meters["system"]["live_rms_db"] is None
+
+    # Old chunks fall out of the live window so the bar drops on silence
+    rec._recent = {}
+    rec._ingest_pcm(pcm.tobytes(), now=time.monotonic() - 5.0)
+    assert rec.live_levels["mic"] == (0, None)
+
+
+def test_linux_pipewire_live_meters_mono(tmp_path: Path):
+    from zabit.recorders import channel_meters
+
+    rec = LinuxPipeWireRecorder()
+    rec._channels = 1
+    rec._channel_names = ("mic",)
+    rec._totals = {"mic": [0, 0, 0]}
+    rec._recent = {}
+    rec._meter_stop.clear()
+
+    pcm = array.array("h", [8192, -8192] * 400).tobytes()
+    rec._ingest_pcm(pcm)
+
+    meters = channel_meters(rec)
+    assert list(meters) == ["mic"]
+    assert meters["mic"]["silent"] is False
+    assert meters["mic"]["live_rms_db"] == pytest.approx(-12.0, abs=0.2)
