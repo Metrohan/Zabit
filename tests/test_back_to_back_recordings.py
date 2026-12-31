@@ -344,3 +344,56 @@ def test_chunks_keep_their_size_however_the_audio_arrives():
     rec = WindowsWASAPIRecorder()
     stream = _LoopbackStream([700, 700, 1800])
     assert [len(rec._read_chunk(stream, 1600)) for _ in range(2)] == [3200, 3200]
+
+
+def test_a_cancelled_recording_is_deleted_and_never_summarised(pipeline):
+    c = pipeline.controller
+    assert c.cancel_recording() is None, "kayit yokken iptal bir sey yapti"
+    assert c.start_recording(title="Yanlis")
+    c.set_live_notes("silinecek not")
+    path = c.busy_recording_paths[0]
+    side = path.with_name(f"{path.stem}.cikis2{path.suffix}")
+    side.write_bytes(b"")
+    assert path.exists()
+    data_dir = c.cfg.resolve_data_dir()
+    before = {p for p in data_dir.rglob("*") if p.is_file() and path.stem in p.name}
+    assert len(before) >= 3, before
+
+    c.cancel_recording().join(10)
+    assert c.state == PipelineState.IDLE
+    assert not path.exists() and not side.exists()
+    assert [p for p in before if p.exists()] == [], "iptalden sonra kayda ait dosya kaldi"
+    assert c.processing_count == 0 and c.live_notes == ""
+    pipeline.gate.set()
+    assert pipeline.order == [] and c.last_error is None
+    # The microphone was let go: the next meeting can start.
+    assert c.start_recording(title="Dogru")
+    c.stop_and_process().join(10)
+    assert pipeline.order == ["Dogru"] and pipeline.notes["Dogru"] == ""
+
+
+def test_cancelling_leaves_the_meeting_still_being_processed_alone(pipeline):
+    c = pipeline.controller
+    assert c.start_recording(title="Bir")
+    first = c.stop_and_process()
+    assert c.start_recording(title="Yanlis")
+    c.cancel_recording().join(10)
+    assert c.state == PipelineState.PROCESSING and c.processing_count == 1
+    pipeline.gate.set()
+    first.join(10)
+    assert c.state == PipelineState.IDLE and pipeline.order == ["Bir"]
+
+
+def test_the_panel_can_cancel_a_recording_and_only_a_recording(pipeline, panel):
+    _server, client = panel
+    assert client.post("/api/recording/cancel", json={}).status_code == 409
+    assert client.post("/api/recording/start", json={"title": "Yanlis"}).status_code == 200
+    path = pipeline.controller.busy_recording_paths[0]
+    assert client.post("/api/recording/cancel", json={}).json() == {"ok": True}
+    for _ in range(100):
+        if not path.exists():
+            break
+        time.sleep(0.05)
+    assert not path.exists()
+    status = client.get("/api/status").json()
+    assert status["state"] == "idle" and status["processing_count"] == 0

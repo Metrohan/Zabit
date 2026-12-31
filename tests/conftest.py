@@ -16,6 +16,7 @@ which took the CSRF token with it; `zb` then reported "a process is listening on
 never touch the user's own configuration.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,18 @@ def opened_documents(monkeypatch):
 
     monkeypatch.setattr(controller_module, "open_document", _fake_open)
     return opened
+
+
+@pytest.fixture(autouse=True)
+def no_window_toolkit(monkeypatch):
+    """Hide pywebview from every test: `zabit ui` would open a real window with it.
+
+    Measured on 30 Dec: a test that started a second `zabit ui` beside a running
+    panel opened a Zabıt window on the developer's desktop and waited for a
+    person to close it, so the suite never ended. A test that wants a window
+    puts a stand-in in `sys.modules` itself.
+    """
+    monkeypatch.setitem(sys.modules, "webview", None)
 
 
 @pytest.fixture(autouse=True)

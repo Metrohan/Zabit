@@ -44,6 +44,7 @@ ASSETS = {
     "jersey20.ttf": "font/ttf",
     "schibsted-grotesk.ttf": "font/ttf",
 }
+OPTIONAL_ASSETS = {"room-wide.png": "image/png"}
 
 
 def _file(name: str) -> bytes:
@@ -57,7 +58,16 @@ def render_night_html(csrf_token: str, instance_id: str) -> bytes:
 
 def read_asset(name: str) -> tuple[bytes, str] | None:
     kind = ASSETS.get(name)
-    return (_file(name), kind) if kind else None
+    if kind:
+        return _file(name), kind
+    # The wide room is optional: the panel asks for it and shows the plain room without it.
+    kind = OPTIONAL_ASSETS.get(name)
+    if kind:
+        try:
+            return _file(name), kind
+        except FileNotFoundError:
+            return None
+    return None
 
 
 def level_fraction(db: float | None) -> float:

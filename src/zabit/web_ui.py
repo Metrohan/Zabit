@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
-from zabit.audio_devices import list_audio_devices, measure_audio_level
+from zabit.audio_devices import list_audio_devices, measure_audio_level, test_output_device
 from zabit.calendar_watcher import (
     authenticate_google_calendar,
     google_client_problem,
@@ -102,6 +102,8 @@ class WebUIServer:
         self._hw_cache_at = 0.0
 
         self.night = NightPanel(self)
+        # Set by `zabit ui` when it owns a window: brings a hidden one back.
+        self.show_window: Callable[[], bool] | None = None
 
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -682,6 +684,10 @@ class WebUIServer:
                         updated = server_ref.apply_config_update(body)
                         self._send_json(HTTPStatus.OK, updated)
                         return
+                    if self.path == "/api/window/show":
+                        show = server_ref.show_window
+                        self._send_json(HTTPStatus.OK, {"shown": bool(show and show())})
+                        return
                     if self.path == "/api/google/credentials":
                         server_ref.save_google_credentials(str(body.get("content", "")))
                         self._send_json(HTTPStatus.OK, {"ok": True})
@@ -704,6 +710,12 @@ class WebUIServer:
                         return
                     if self.path == "/api/recording/stop":
                         server_ref.controller.stop_and_process(background=True)
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                        return
+                    if self.path == "/api/recording/cancel":
+                        if server_ref.controller.cancel_recording(background=True) is None:
+                            self._send_json(HTTPStatus.CONFLICT, {"error": "Kayıt sürmüyor."})
+                            return
                         self._send_json(HTTPStatus.OK, {"ok": True})
                         return
                     if self.path == "/api/recording/toggle":
@@ -760,6 +772,16 @@ class WebUIServer:
                         source_id = str(body.get("source_id", "")).strip() or None
                         metrics = measure_audio_level(source_id, duration=2.0)
                         self._send_json(HTTPStatus.OK, metrics)
+                        return
+                    if self.path == "/api/audio/test-output":
+                        if server_ref.controller.state == PipelineState.RECORDING:
+                            self._send_json(
+                                HTTPStatus.CONFLICT,
+                                {"error": "Kayıt sürerken deneme yapılamaz, ses kayda karışırdı."},
+                            )
+                            return
+                        monitor_id = str(body.get("monitor_id", "")).strip() or None
+                        self._send_json(HTTPStatus.OK, test_output_device(monitor_id, duration=2.0))
                         return
                     if self.path == "/api/recordings/reprocess":
                         if server_ref.controller.state != PipelineState.IDLE:

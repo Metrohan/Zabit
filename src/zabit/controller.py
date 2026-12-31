@@ -685,6 +685,67 @@ class PipelineController:
         _worker()
         return None
 
+    def cancel_recording(self, *, background: bool = True) -> threading.Thread | None:
+        """Stop the active recording and delete it: no transcript, no note.
+
+        For the recording started by mistake. `stop_and_process` was the only
+        way out of a recording, so a wrong start still cost a transcription and
+        left a note (or an "empty transcript" error) behind. Returns None when
+        nothing is being recorded.
+        """
+        with self._lock:
+            if self._state != PipelineState.RECORDING or self._recorder is None:
+                return None
+            rec = self._recorder
+            title = self._active_metadata.title if self._active_metadata else "Toplantı"
+            path = self._active_recording_path
+            self._marks = []
+            self._recording_gaps = None
+            self._live_notes = ""
+            self._recorder = None
+            self._active_event = None
+            self._active_metadata = None
+            self._active_recording_path = None
+            self._recorder_released.clear()
+            # Jobs queued from earlier meetings keep running and own the state.
+            self._set_state(PipelineState.PROCESSING if self._jobs else PipelineState.IDLE)
+
+        def _worker() -> None:
+            files: set[Path] = set()
+            try:
+                try:
+                    files.add(Path(rec.stop()))
+                finally:
+                    self._recorder_released.set()
+            except Exception as exc:  # the file is deleted either way
+                self._log(f"iptal: kaydedici kapanirken hata: {exc}")
+            if path is not None:
+                files.add(Path(path))
+            files.update(Path(p) for p in getattr(rec, "side_files", {}).values())
+            # Extra-output files sit next to the main one as <stem>.cikisN.wav.
+            for f in list(files):
+                files.update(f.parent.glob(f"{f.stem}.cikis*{f.suffix}"))
+            removed = 0
+            for f in files:
+                try:
+                    f.unlink()
+                    removed += 1
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    self._log(f"iptal: silinemedi {f.name}: {exc}")
+            if path is not None:
+                # The title and notes kept beside it describe a meeting that no longer exists.
+                datastore.forget_meeting(Path(path), self.cfg.resolve_data_dir())
+            self._log(f"kayit iptal edildi: {title} ({removed} dosya silindi)")
+
+        if background:
+            thread = threading.Thread(target=_worker, daemon=True)
+            thread.start()
+            return thread
+        _worker()
+        return None
+
     @property
     def recording_elapsed_minutes(self) -> float:
         """Minutes the current recording has been running; 0.0 when not recording."""

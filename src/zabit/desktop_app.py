@@ -63,6 +63,35 @@ def open_app_window(url: str, *, force_browser_tab: bool = False) -> str:
     return "browser-tab"
 
 
+def is_zabit_panel(url: str) -> bool:
+    """Whether a Zabıt panel answers at this address (and not some other program)."""
+    try:
+        resp = httpx.get(
+            f"{url.rstrip('/')}/api/night/status",
+            timeout=3.0,
+            trust_env=False,  # loopback only: never route through an HTTP proxy
+        )
+        return resp.status_code == 200 and bool(resp.json().get("instance_id"))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
+def show_running_window(config_dir: Path | None = None) -> bool:
+    """Ask a running Zabıt to bring its own window to the front; False if it has none."""
+    try:
+        data = json.loads(((config_dir or default_config_dir()) / "runtime.json").read_text(encoding="utf-8"))
+        resp = httpx.post(
+            f"{str(data['url']).rstrip('/')}/api/window/show",
+            headers={"X-CSRF-Token": str(data["csrf"]), "Content-Type": "application/json"},
+            json={},
+            timeout=5.0,
+            trust_env=False,  # loopback only: never route through an HTTP proxy
+        )
+        return resp.status_code == 200 and bool(resp.json().get("shown"))
+    except (OSError, KeyError, ValueError, AttributeError, httpx.HTTPError):
+        return False
+
+
 def toggle_running_daemon(config_dir: Path | None = None, *, title: str | None = None) -> str:
     """Toggle recording on a running `zabit daemon` or `zabit ui` instance via runtime.json."""
     rt_path = (config_dir or default_config_dir()) / "runtime.json"

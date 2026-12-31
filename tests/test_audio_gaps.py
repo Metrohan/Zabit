@@ -108,8 +108,8 @@ def test_a_reader_that_was_not_run_is_told_from_one_that_waits():
 class _Live:
     """A real-time stream following a script of (seconds, 'x' | '.' | '0')."""
 
-    def __init__(self, width: int, script=()):
-        self.width, self.script = width, list(script)
+    def __init__(self, width: int, script=(), speed: float = 1.0):
+        self.width, self.script, self.speed = width, list(script), speed
         self.t0 = time.monotonic()
         self.taken = 0
 
@@ -123,9 +123,9 @@ class _Live:
     def get_read_available(self) -> int:
         now = time.monotonic() - self.t0
         if self._at(now) == ".":
-            self.taken = int(now * 16000)
+            self.taken = int(now * 16000 * self.speed)
             return 0
-        return max(0, int(now * 16000) - self.taken)
+        return max(0, int(now * 16000 * self.speed) - self.taken)
 
     def read(self, frames, exception_on_overflow=False) -> bytes:
         kind = self._at(self.taken / 16000)
@@ -142,7 +142,7 @@ class _Live:
 
 @pytest.fixture
 def live(monkeypatch):
-    def _make(mic=(), system=()) -> WindowsWASAPIRecorder:
+    def _make(mic=(), system=(), mic_speed: float = 1.0) -> WindowsWASAPIRecorder:
         devices = [
             {"name": "Mic", "index": 0, "defaultSampleRate": 16000, "maxInputChannels": 1},
             {"name": "Spk", "index": 1, "defaultSampleRate": 16000, "maxInputChannels": 0},
@@ -164,7 +164,9 @@ def live(monkeypatch):
 
             def open(self, **kw):
                 width = 4 if kw["format"] == "float32" else 2
-                return _Live(width, mic if kw["input_device_index"] == 0 else system)
+                if kw["input_device_index"] == 0:
+                    return _Live(width, mic, mic_speed)
+                return _Live(width, system)
 
             def terminate(self): ...
 
@@ -201,6 +203,33 @@ def test_time_missing_from_the_file_itself_is_reported(live, tmp_path):
     lines = _run(live(mic=down, system=down), tmp_path / "a.wav", 2.9)
     assert any(x.startswith("dosya ilerlemedi") for x in lines), lines
     assert any(x.startswith("kayit suresi kisa") for x in lines), lines
+
+
+def test_a_slow_microphone_does_not_hold_the_other_side_back(live, tmp_path):
+    """Both sides fall silent then speak at the same moment; the file must agree.
+
+    The microphone delivers three quarters of real time here: a chunk every
+    133 ms, inside the 150 ms the writer waits, so it never times out. Paced by it, the file kept
+    the other side a full second behind by the time anyone spoke, and in a real
+    meeting went on to throw that side's audio away once its queue was full.
+    """
+    import wave
+    from array import array
+
+    path = tmp_path / "a.wav"
+    # Scripts run in each stream's own delivered time: 3.0 s of this slow
+    # microphone and 4.0 s of the other side are the same four seconds of clock.
+    rec = live(mic=[(3.0, "0")], system=[(4.0, "0")], mic_speed=0.75)
+    rec.start(path)
+    time.sleep(5.0)
+    rec.stop()
+    with wave.open(str(path)) as w:
+        pcm = array("h", w.readframes(w.getnframes()))
+        seconds = w.getnframes() / w.getframerate()
+    first = {side: next(i for i in range(side, len(pcm), 2) if pcm[i]) / 2 / 16000 for side in (0, 1)}
+    assert abs(first[0] - first[1]) <= 0.6, first
+    assert seconds >= 4.6, "the file fell behind the clock"
+    assert not [x for x in rec.gaps.take() if x.startswith("ses atildi")]
 
 
 class _Quiet:

@@ -18,9 +18,10 @@ from zabit.config import (
     load_config,
     save_config,
 )
-from zabit.controller import PipelineController
+from zabit.controller import PipelineController, PipelineState
 from zabit.daemon import MeetingDaemon
-from zabit.desktop_app import open_app_window, toggle_running_daemon
+from zabit import app_window
+from zabit.desktop_app import is_zabit_panel, open_app_window, show_running_window, toggle_running_daemon
 from zabit.hardware import detect_hardware
 from zabit.privacy import check_recorder_allowed, privacy_status
 from zabit.recorders import create_recorder, default_recording_path, describe_channel_levels
@@ -334,11 +335,49 @@ def _cmd_ui(args: argparse.Namespace) -> int:
     try:
         url = server.start()
     except RuntimeError as exc:
-        # Same answer as for a second daemon: the port being taken usually means
-        # the panel the person wants is already running on it.
+        # The port being taken usually means the panel the person wants is
+        # already running on it. Closing the window does not stop Zabıt, so the
+        # shortcut is clicked again with no console to read an error in
+        # (measured 29 Dec: it exited 1 and showed nothing). Show the running one.
+        if not args.no_browser and is_zabit_panel(server.url):
+            if not args.browser_tab and show_running_window(cfg_path.parent):
+                print(f"Zabıt zaten çalışıyor, penceresi öne getirildi: {server.url}")
+                return 0
+            if not args.browser_tab and app_window.available():
+                # The running one has no window of its own (a daemon): this
+                # process becomes its window, and there is only ever one.
+                if not app_window.focus_viewer(cfg_path.parent):
+                    app_window.run_viewer(
+                        server.url, storage_dir=cfg.resolve_data_dir() / "window", config_dir=cfg_path.parent
+                    )
+                return 0
+            mode = open_app_window(server.url, force_browser_tab=bool(args.browser_tab))
+            print(f"Zabıt zaten çalışıyor, paneli açıldı: {server.url} ({mode})")
+            return 0
         print(f"[zabit] {exc}")
         return 1
     print(f"Kontrol paneli hazır: {url} (çıkmak için Ctrl+C)")
+    if not args.no_browser and not args.browser_tab and app_window.available():
+        # Zabıt's own window: closing it ends Zabıt, except that work under way
+        # is finished first with the window hidden.
+        def busy() -> bool:
+            return controller.state != PipelineState.IDLE or controller.processing_count > 0
+
+        def hidden() -> None:
+            controller.notifier.info(
+                "Zabıt arkada çalışıyor",
+                "Kayıt ya da yazıya dökme sürüyor; bitince Zabıt kapanır. Pencere için Zabıt'ı yeniden aç.",
+            )
+
+        app_window.run_window(
+            url,
+            storage_dir=cfg.resolve_data_dir() / "window",
+            busy=busy,
+            on_hidden=hidden,
+            register_show=lambda show: setattr(server, "show_window", show),
+        )
+        server.stop()
+        return 0
     if not args.no_browser:
         mode = open_app_window(url, force_browser_tab=bool(args.browser_tab))
         print(f"Pencere açıldı: {mode}")

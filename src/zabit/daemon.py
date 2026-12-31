@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from zabit.calendar_watcher import GoogleCalendarWatcher, find_due_events
 from zabit.call_detector import CallDetector, detect_active_call_apps
-from zabit import datastore
+from zabit import _proc, datastore
 from zabit.config import AppConfig, default_data_dir
 from zabit.controller import PipelineController, PipelineState
 from zabit.tray_ui import run_tray
@@ -316,6 +317,18 @@ class MeetingDaemon:
         if self._call_thread is not None:
             self._call_thread.join(timeout=3.0)
 
+    def open_panel_window(self, port: int) -> None:
+        """Show the panel in Zabıt's own window, which is a process of its own.
+
+        The tray owns this process's main thread, and a window needs one. A
+        second `zabit ui` finds this daemon on the port and becomes its window
+        (or brings the open one forward); without the toolkit it opens a browser.
+        """
+        command = [sys.executable, "-m", "zabit"]
+        if self.config_path is not None:
+            command += ["--config", str(self.config_path)]
+        _proc.popen([*command, "ui", "--port", str(port)])
+
     def run(self, *, with_tray: bool = True, with_ui: bool = True, ui_port: int = 8765) -> None:
         """Run the daemon with optional local Web UI and system tray icon."""
         panel_url: str | None = None
@@ -340,7 +353,12 @@ class MeetingDaemon:
             self.start_background_poller()
 
         if with_tray:
-            run_tray(self.controller, panel_url=panel_url, on_quit=self.stop)
+            run_tray(
+                self.controller,
+                panel_url=panel_url,
+                on_quit=self.stop,
+                open_panel=(lambda: self.open_panel_window(ui_port)) if with_ui else None,
+            )
             return
 
         print("zabit daemon (tray kapalı) çalışıyor. Çıkmak için Ctrl+C...")

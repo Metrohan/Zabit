@@ -29,19 +29,38 @@ label{display:flex;flex-direction:column;gap:6px;color:#bdbde6;font-size:14px}
 .gel[open]>summary::before{content:"-"}
 .gel>div{display:flex;flex-direction:column;gap:16px;padding:8px 0 4px}
 button:disabled{opacity:.6;cursor:default}
+/* The left column fits the window, so the sound trace is never below the fold:
+   the room gives up height and the recording section takes what is left over.
+   With room for two columns the right one scrolls on its own; without it, it
+   follows below as before. */
+@media (min-height:560px){
+.sol{height:100vh;container-type:size}
+.sol>section{flex:1 0 auto!important}
+.sahnekap{flex:0 1 calc(100cqw * 9 / 16);min-height:0;container-type:size;display:flex;justify-content:center;align-items:center;background:#0a0b16;position:relative;overflow:hidden}
+.yan{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:none}
+.sahne{z-index:1}
+/* Never smaller than the window allows, never so small that the wide drawing runs out. */
+.sahne{flex:none;width:max(min(100cqw,calc(100cqh * 16 / 9)),calc(100cqw * var(--oran,0)))!important}
+}
+@media (min-width:1000px) and (min-height:560px){
+.kok{height:100vh;min-height:0!important;flex-wrap:nowrap!important;overflow:hidden}
+.sag{height:100vh;overflow-y:auto}
+}
 </style>
 </head>
 <body>
 <template id="panel">
-<div style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 16px; line-height: 1.5; color: #ebeaff; background: #11112a; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: stretch">
-<main style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column">
-<div style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #14143a; overflow: hidden">
+<div style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 16px; line-height: 1.5; color: #ebeaff; background: #11112a; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: stretch" class="kok">
+<main class="sol" style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column">
+<div class="sahnekap">
+<div class="sahne" style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #14143a; overflow: hidden">
 <img src="/night/room.png" alt="" ref="{{ oda }}" onLoad="{{ hazir }}" style="display: none">
 <canvas width="1536" height="864" ref="{{ sahne }}" role="img" aria-label="Gece, açık penceresinden yıldızlar ve şehir ışıkları görünen bir oda. Siyah kapüşonlu, kulaklıklı biri arkası dönük, iki ekranın karşısında klavye başında oturuyor. Ekranların rengi kaydın durumunu gösteriyor." style="height: 100%; image-rendering: auto"></canvas>
 <sc-for list="{{ esyalar }}" as="e">
 <button type="button" class="hs" onClick="{{ e.ac }}" onMouseEnter="{{ e.gir }}" onMouseLeave="{{ e.cik }}" onFocus="{{ e.gir }}" onBlur="{{ e.cik }}" aria-label="{{ e.ad }}" style="{{ e.yer }}"></button><span class="et" aria-hidden="true" style="{{ e.et }}">{{ e.ad }}</span>
 </sc-for>
 <div role="status" style="{{ bildirimStil }}">{{ bildirim }}</div>
+</div>
 </div>
 <sc-for list="{{ uyarilar }}" as="u">
 <div role="alert" style="{{ u.stil }}">
@@ -60,6 +79,8 @@ button:disabled{opacity:.6;cursor:default}
 <div style="display: flex; flex-wrap: wrap; gap: 12px">
 <button type="button" onClick="{{ isaretle }}">Anı işaretle</button>
 <button type="button" onClick="{{ bitir }}" style="background: #ff6b6b; color: #22060c; font-weight: 700; box-shadow: inset 0 -4px 0 #c94453">Bitir ve özetle</button>
+<sc-if value="{{ iptalYok }}"><button type="button" onClick="{{ iptalSor }}">İptal et</button></sc-if>
+<sc-if value="{{ iptalSoruluyor }}"><button type="button" onClick="{{ iptalEt }}" style="background: #22060c; color: #ffaaa3; font-weight: 700; box-shadow: inset 0 0 0 2px #ff6b6b">Evet, kaydı sil</button><button type="button" onClick="{{ iptalVazgec }}">Vazgeç</button></sc-if>
 </div>
 </sc-if>
 <sc-if value="{{ bosta }}">
@@ -83,7 +104,7 @@ button:disabled{opacity:.6;cursor:default}
 </sc-if>
 </section>
 </main>
-<aside style="flex: 1 1 360px; min-width: 0; background: #222250; display: flex; flex-direction: column">
+<aside class="sag" style="flex: 1 1 360px; min-width: 0; background: #222250; display: flex; flex-direction: column">
 <div style="padding: 20px 24px 12px; display: flex; flex-direction: column; gap: 8px">
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
 <strong style="font-family: 'Jersey 20', Consolas, monospace; font-weight: 400; font-size: 36px; line-height: 1">Zabıt</strong>
@@ -161,6 +182,7 @@ button:disabled{opacity:.6;cursor:default}
 <label for="mik">Mikrofon<select id="mik" options="{{ mikler }}" value="{{ f.mik }}" onChange="{{ y.mik }}"></select></label>
 <label for="sis">Karşı tarafın sesi<select id="sis" options="{{ sisler }}" value="{{ f.sis }}" onChange="{{ y.sis }}"></select></label>
 <button type="button" onClick="{{ sesDene }}" disabled="{{ sesDeneKapali }}">{{ sesDeneAd }}</button>
+<button type="button" onClick="{{ hopDene }}" disabled="{{ sesDeneKapali }}">{{ hopDeneAd }}</button>
 <label for="kaydedici">Kaydedici<select id="kaydedici" options="{{ kaydediciler }}" value="{{ f.kaydedici }}" onChange="{{ y.kaydedici }}"></select></label>
 <label style="flex-direction: row; align-items: center; gap: 12px"><input id="oto" type="checkbox" checked="{{ f.oto }}" onChange="{{ y.oto }}">Görüşme başlayınca kendiliğinden kaydet</label>
 <label for="sakla">Ses dosyası kaç gün saklansın (0: hep)<input id="sakla" type="number" min="0" value="{{ f.sakla }}" onChange="{{ y.sakla }}"></label>
